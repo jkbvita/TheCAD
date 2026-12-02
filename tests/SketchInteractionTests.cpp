@@ -94,6 +94,38 @@ private slots:
         for(std::size_t i=1;i<5;++i)QVERIFY(color(i).Distance(Quantity_Color(Quantity_NOC_BLACK))<0.01);
         QVERIFY(color(5).Distance(Quantity_Color(Quantity_NOC_BLUE))<0.01);
     }
+    void selectedPointMatchesHoverAndConvertedGeometryIsBlack() {
+        using namespace modeling;
+        Sketch sketch;
+        sketch.entities={{EntityKind::Line,{-30,10},{35,10},1,"line"}};
+        viewport->beginSketch(sketch);
+        viewport->selectSketchTool();
+        hover({-30,10});
+        QVERIFY(viewport->m_hoveredPoint);
+        QCOMPARE(viewport->m_pointPresentations.size(),std::size_t(3));
+        const auto markerColor=[&](std::size_t index){const auto image=viewport->m_pointPresentations[index]->Attributes()->PointAspect()->Aspect()->MarkerImage()->GetImage();return image->PixelColor(image->SizeX()/2,image->SizeY()/2).GetRGB();};
+        const auto hoveredColor=markerColor(1);
+        QVERIFY(hoveredColor.Distance(Quantity_Color(Quantity_NOC_ORANGE))<0.01);
+        click({-30,10});
+        QVERIFY(viewport->m_selectedPoint);
+        viewport->m_hoveredPoint.reset();
+        viewport->updatePointPresentation();
+        QVERIFY(markerColor(1).Distance(hoveredColor)<0.01);
+
+        Sketch converted;
+        converted.entities={{EntityKind::Line,{-25,0},{25,0},1,"converted"}};
+        converted.projections.push_back({"converted","source-feature","edge-name",{}});
+        viewport->beginSketch(converted);
+        QVERIFY(viewport->m_definition.valid);
+        QCOMPARE(viewport->m_definition.definedCurves,std::vector<std::string>{"converted"});
+        QCOMPARE(viewport->m_sketchBatches.size(),std::size_t(1));
+        Quantity_Color color;
+        viewport->m_sketchBatches.front()->Color(color);
+        QVERIFY(color.Distance(Quantity_Color(Quantity_NOC_BLACK))<0.01);
+        QCOMPARE(viewport->m_pointPresentations.size(),std::size_t(3));
+        for(std::size_t index=1;index<3;++index)
+            QVERIFY(markerColor(index).Distance(Quantity_Color(Quantity_NOC_BLACK))<0.01);
+    }
     void midpointCuesCreationAndPersistentDragging() {
         using namespace modeling;
         for(const auto plane:{SketchPlane::XY,SketchPlane::XZ,SketchPlane::YZ}){

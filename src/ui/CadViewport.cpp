@@ -876,13 +876,19 @@ void CadViewport::updateSketchPresentation(const std::optional<modeling::SketchE
                     visible=modeling::addRegularPolygon(visible,"preview-polygon",{preview->first,preview->radius,std::atan2(preview->second.y-preview->first.y,preview->second.x-preview->first.x),6});
                 else if(preview->kind!=modeling::EntityKind::Polygon)visible.entities.push_back(*preview);
             }
-            for(const bool construction:{false,true})for(const bool defined:{false,true}){
+            const auto isProjected=[&](const modeling::SketchEntity& entity){
+                return !entity.id.empty()&&modeling::sketchProjection(*m_sketch,entity.id)!=nullptr;
+            };
+            const auto isDefined=[&](const modeling::SketchEntity& entity){
+                return isProjected(entity)||std::find(m_definition.definedCurves.begin(),m_definition.definedCurves.end(),entity.id)!=m_definition.definedCurves.end();
+            };
+            for(const bool construction:{false,true})for(const bool defined:{false,true})for(const bool projected:{false,true}){
                 auto group=visible;group.relations.clear();group.dimensions.clear();group.polygons.clear();
                 group.projections.clear();group.replications.clear();group.offsets.clear();
-                group.entities.erase(std::remove_if(group.entities.begin(),group.entities.end(),[&](const auto& e){const bool fixed=std::find(m_definition.definedCurves.begin(),m_definition.definedCurves.end(),e.id)!=m_definition.definedCurves.end();return e.kind==modeling::EntityKind::Point || e.construction!=construction || fixed!=defined;}),group.entities.end());
+                group.entities.erase(std::remove_if(group.entities.begin(),group.entities.end(),[&](const auto& entity){return entity.kind==modeling::EntityKind::Point || entity.construction!=construction || isDefined(entity)!=defined || isProjected(entity)!=projected;}),group.entities.end());
                 if(group.entities.empty())continue;
                 Handle(AIS_Shape) batch=new AIS_Shape(modeling::sketchShape(group));
-                const Quantity_Color color=defined?viewportColor(ThemeColor::Defined):construction?viewportColor(ThemeColor::Construction):viewportColor(ThemeColor::Underdefined);
+                const Quantity_Color color=projected?Quantity_Color(Quantity_NOC_BLACK):defined?viewportColor(ThemeColor::Defined):construction?viewportColor(ThemeColor::Construction):viewportColor(ThemeColor::Underdefined);
                 batch->SetColor(color);batch->SetWidth((construction?1.5:2.0)*devicePixelRatioF());
                 if(construction){const Handle(Prs3d_LineAspect) aspect=new Prs3d_LineAspect(color,Aspect_TOL_DOTDASH,1.5*devicePixelRatioF());batch->Attributes()->SetWireAspect(aspect);batch->Attributes()->SetLineAspect(aspect);}
                 batch->Attributes()->SetDeviationCoefficient(1e-5);batch->Attributes()->SetDeviationAngle(0.015);batch->SetZLayer(Graphic3d_ZLayerId_Topmost);
@@ -1035,10 +1041,11 @@ void CadViewport::updatePointPresentation()
             if(!origin && !hovered && !selected && !lineEndpoint && !standalone && !circleCenter && entry.first.entityId!=m_selectedEntity) continue;
             Handle(AIS_Point) marker=new AIS_Point(new Geom_CartesianPoint(modeling::sketchPoint(*m_sketch,entry.second)));
             const bool fixed=std::any_of(m_definition.fixedPoints.begin(),m_definition.fixedPoints.end(),[&](const auto& p){return sameReference(p,entry.first);});
-            Quantity_Color color=hovered?Quantity_Color(Quantity_NOC_ORANGE):origin?Quantity_Color(Quantity_NOC_RED3):fixed?viewportColor(ThemeColor::Defined):ThemeManager::instance().isDark()?viewportColor(ThemeColor::Underdefined):Quantity_Color(Quantity_NOC_BLUE);
-            if(selected && !origin)color=Quantity_Color(0.25,0.72,1.0,Quantity_TOC_RGB);
+            const bool projected=!entry.first.entityId.empty()&&modeling::sketchProjection(*m_sketch,entry.first.entityId)!=nullptr;
+            const bool active=hovered||selected;
+            Quantity_Color color=active?Quantity_Color(Quantity_NOC_ORANGE):origin?Quantity_Color(Quantity_NOC_RED3):projected?Quantity_Color(Quantity_NOC_BLACK):fixed?viewportColor(ThemeColor::Defined):ThemeManager::instance().isDark()?viewportColor(ThemeColor::Underdefined):Quantity_Color(Quantity_NOC_BLUE);
             marker->SetZLayer(Graphic3d_ZLayerId_Topmost);
-            marker->Attributes()->SetPointAspect(filledPoint(color,(hovered ? 9.0 : selected ? 9.0 : origin ? 4.0 : 7.0)*devicePixelRatioF()));
+            marker->Attributes()->SetPointAspect(filledPoint(color,(active?9.0:origin?4.0:7.0)*devicePixelRatioF()));
             marker->SetInfiniteState(Standard_True);
             m_graphics.context()->Display(marker,0,-1,Standard_False);
             m_graphics.context()->SetDisplayPriority(marker,Graphic3d_DisplayPriority_Topmost);
