@@ -28,7 +28,8 @@ QString dimensionName(modeling::DimensionKind kind) {
 bool modelReferenceDimension(const modeling::Sketch& sketch, const modeling::SketchDimension& dimension)
 {
     const auto fixed = [&](const auto& ref) {
-        return ref.role == modeling::PointRole::Origin || modeling::sketchProjection(sketch, ref.entityId);
+        return ref.role == modeling::PointRole::Origin || modeling::sketchProjection(sketch, ref.entityId) ||
+               modeling::sketchModelReference(sketch, ref.entityId);
     };
     return fixed(dimension.first) && fixed(dimension.second) &&
            (modeling::sketchProjection(sketch, dimension.first.entityId) ||
@@ -84,14 +85,14 @@ const modeling::Sketch& MainWindow::smartDimensionSketch() const
     return *m_session.editingSketch();
 }
 
-void MainWindow::smartBodyReferencePicked(const modeling::SketchProjection& projection, int role)
+void MainWindow::smartBodyReferencePicked(const modeling::SketchReferenceOption& reference, int role)
 {
     if (!m_smartDimension || m_smartDimension->editor || !m_session.editingSketch())
         return;
     try
     {
         auto candidate = smartDimensionSketch();
-        const auto id = modeling::useSketchProjection(candidate, projection, true);
+        const auto id = modeling::useSketchModelReference(candidate, reference);
         m_smartDimension->projectedSketch = std::move(candidate);
         m_viewport->setSketch(smartDimensionSketch());
         smartReferencePicked(QString::fromStdString(id), role);
@@ -152,6 +153,9 @@ void MainWindow::openDimensionEditor(const modeling::SketchDimension& dimension)
                         base = modeling::removeSketchEntity(base, link.entityId);
             }
             if(!m_smartDimension->editingExisting)candidate.id=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            const auto draftDimension=std::find_if(base.dimensions.begin(),base.dimensions.end(),[&](const auto& dimension){return dimension.id==candidate.id;});
+            if(draftDimension==base.dimensions.end())base.dimensions.push_back(candidate);else *draftDimension=candidate;
+            modeling::pruneUnusedSketchModelReferences(base);
             acceptConstrainedSketch(modeling::setSketchDimension(base,candidate));m_viewport->setSketch(*m_session.editingSketch());setWindowModified(true);updateEntityList();
             const bool resume=m_smartDimension->resume;m_smartDimension->editor=nullptr;editor->accept();editor->deleteLater();if(resume)resetSmartSelection();else closeSmartDimension();updateHistoryActions();m_viewport->setFocus();
         } catch(const std::exception& failure){const auto message=QString::fromUtf8(failure.what());error->setText(message);value->setStyleSheet("color:"+themeColor(ThemeColor::Error).name());constraintError(message);value->setFocus();value->selectAll();editor->adjustSize();}

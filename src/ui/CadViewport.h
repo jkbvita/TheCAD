@@ -73,7 +73,7 @@ public:
     void cancelSketchMultiSelection();
     void selectSketchEntity(const QString& id);
     void setSketch(const modeling::Sketch& sketch);
-    void setSketchBoundaryReferences(std::vector<modeling::SketchProjection> references);
+    void setSketchBoundaryReferences(std::vector<modeling::SketchReferenceOption> references);
     void setSketchModifierPicking(bool enabled, bool convert = false, bool lineEdit = false) {
         m_sketchModifierPicking = enabled;
         m_sketchConversionPicking = enabled && convert;
@@ -96,6 +96,7 @@ public:
     QPoint dimensionScreenPoint(modeling::Point2 point) const;
     std::string selectedSketchEntity() const {return m_selectedEntity;}
     const std::vector<std::string>& selectedSketchEntities() const {return m_selectedEntities;}
+    std::vector<modeling::SketchReferenceOption> selectedSketchModelReferences() const;
     const std::vector<std::string>& selectedSketchDimensions() const {return m_selectedDimensions;}
     const TopoDS_Shape& displayedShape() const {return m_shape;}
     std::optional<modeling::SketchPointRef> selectedSketchPoint() const {return m_selectedPoint;}
@@ -159,7 +160,7 @@ signals:
     void sketchDeleteRequested();
     void sketchToolChanged();
     void dimensionReferencePicked(const QString& id,int role);
-    void dimensionBodyReferencePicked(const thecad::modeling::SketchProjection& projection,int role);
+    void dimensionBodyReferencePicked(const thecad::modeling::SketchReferenceOption& reference,int role);
     void dimensionPointerMoved(thecad::modeling::Point2 point);
     void dimensionVariantRequested(bool radius);
     void constraintPickingCanceled();
@@ -321,7 +322,7 @@ private:
     std::optional<BoundarySnap> boundarySnapAt(const QPointF& position, modeling::Point2 local) const;
     void attachBoundarySnap(modeling::Sketch& sketch, modeling::SketchPointRef point,
                             const BoundarySnap& snap);
-    std::vector<modeling::SketchProjection> m_sketchBoundaryReferences;
+    std::vector<modeling::SketchReferenceOption> m_sketchBoundaryReferences;
     std::optional<BoundarySnap> m_boundarySnap, m_firstBoundarySnap;
     bool m_sketchModifierPicking = false, m_sketchConversionPicking = false, m_sketchLineEditPicking = false;
     Handle(AIS_Shape) m_sketchModifierPreview, m_sketchRemovalPreview;

@@ -1,5 +1,6 @@
 #include "document/PartDocument.h"
 #include "modeling/ConstraintSolver.h"
+#include "modeling/RelationCommands.h"
 #include "modeling/SketchModifiers.h"
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -246,6 +247,85 @@ void projectedBoundary()
             "Converted edges must survive reopening.");
 }
 
+void unconvertedModelReferences()
+{
+    auto part = PartDocument::createBox({40, 25, 10});
+    const auto supportOptions = part.referenceOptions();
+    const auto support = std::find_if(supportOptions.begin(), supportOptions.end(), [](const auto& ref) {
+        return ref.reference.source == ReferenceSource::BodyFace && ref.geometry.kind == DatumKind::Plane &&
+               std::abs(ref.geometry.frame.Location().Z() - 10) < 1e-6;
+    });
+    require(support != supportOptions.end(), "Expected a named top face for an external model reference.");
+    const auto sketchId = part.addSketch(part.sketchOnFace(support->reference.index));
+    auto feature = part.features().back();
+    const auto options = part.sketchModelReferences(sketchId, feature.sketch);
+    const auto edge = std::find_if(options.begin(), options.end(), [](const auto& option) {
+        return option.kind == SketchModelReferenceKind::Edge && option.geometry.kind == EntityKind::Line &&
+               std::hypot(option.geometry.second.x - option.geometry.first.x,
+                          option.geometry.second.y - option.geometry.first.y) > 35;
+    });
+    const auto vertex = std::find_if(options.begin(), options.end(), [](const auto& option) {
+        return option.kind == SketchModelReferenceKind::Vertex;
+    });
+    require(edge != options.end() && vertex != options.end(), "Expected selectable model edges and vertices.");
+    const Point2 edgeMidpoint{(edge->geometry.first.x + edge->geometry.second.x) / 2,
+                              (edge->geometry.first.y + edge->geometry.second.y) / 2};
+    const double originalEdgeLength = std::hypot(edge->geometry.second.x - edge->geometry.first.x,
+                                                  edge->geometry.second.y - edge->geometry.first.y);
+    const auto edgeId = useSketchModelReference(feature.sketch, *edge);
+    feature.sketch.entities.push_back({EntityKind::Point, edgeMidpoint, {}, 1, "edge-snap"});
+    feature.sketch = addSelectionRelations(feature.sketch, RelationKind::Midpoint,
+                                           {"edge-snap", edgeId}, "edge-midpoint");
+
+    const auto vertexId = useSketchModelReference(feature.sketch, *vertex);
+    feature.sketch.entities.push_back({EntityKind::Point, vertex->geometry.first, {}, 1, "vertex-snap"});
+    feature.sketch = addSelectionRelations(feature.sketch, RelationKind::Coincident,
+                                           {"vertex-snap", vertexId}, "vertex-coincident");
+    require(areSketchPointsCoincident(feature.sketch, {"vertex-snap", PointRole::First},
+                                      {vertexId, PointRole::First}),
+            "A sketch point attached to a model vertex should report coincident selection state.");
+    const auto edgeRelations = availableRelations(feature.sketch, {"edge-snap", edgeId});
+    require(std::find(edgeRelations.begin(), edgeRelations.end(), RelationKind::FixedEntity) == edgeRelations.end(),
+            "Unconverted model references must not be offered a Fix relation.");
+    part.replaceFeature(feature);
+    feature = part.features().back();
+    require(feature.sketch.projections.empty(), "Using model geometry for relations must not convert it.");
+    require(feature.sketch.modelReferences.size() == 2 && feature.sketch.entities.size() == 2,
+            "External references must stay separate from ordinary sketch entities.");
+    require(std::none_of(feature.sketch.entities.begin(), feature.sketch.entities.end(),
+                         [](const auto& entity) { return entity.construction; }),
+            "External references must not be added as construction curves.");
+    require(closedContours(feature.sketch).empty(), "Reference-only geometry must not enter sketch profiles.");
+    const auto original = item(feature.sketch, "edge-snap").first;
+
+    auto resized = part.features().front();
+    resized.box.width = 60;
+    part.replaceFeature(resized);
+    feature = part.features().back();
+    const auto moved = sketchPointValue(feature.sketch, {edgeId, PointRole::Midpoint});
+    near(item(feature.sketch, "edge-snap").first, moved, "An edge snap must follow its source edge.");
+    const auto& updatedEdge = referencedSketchEntity(feature.sketch, edgeId);
+    require(std::hypot(updatedEdge.second.x - updatedEdge.first.x,
+                       updatedEdge.second.y - updatedEdge.first.y) > originalEdgeLength + 1,
+            "The referenced edge should update when its source body is resized.");
+    require(std::hypot(original.x - moved.x, original.y - moved.y) < 1e-6,
+            "The midpoint of a centered reference edge should remain centered.");
+    near(item(feature.sketch, "vertex-snap").first,
+         sketchPointValue(feature.sketch, {vertexId, PointRole::First}),
+         "A model vertex reference must remain coincident after regeneration.");
+
+    QTemporaryDir temp;
+    const auto file = temp.filePath("unconverted-model-references.thepart");
+    part.save(file);
+    const auto reopened = PartDocument::load(file);
+    const auto& restored = reopened.features().back().sketch;
+    require(restored.projections.empty() && restored.modelReferences.size() == 2,
+            "Unconverted model references must persist without becoming sketch curves.");
+    near(item(restored, "edge-snap").first,
+         sketchPointValue(restored, {edgeId, PointRole::Midpoint}),
+         "Reopened edge references must retain their associative relation.");
+}
+
 void innerLoopAndDimension()
 {
     auto part = PartDocument::createEmpty();
@@ -295,6 +375,7 @@ int main()
         copies();
         stationaryMirrorAxis();
         projectedBoundary();
+        unconvertedModelReferences();
         innerLoopAndDimension();
         return 0;
     }

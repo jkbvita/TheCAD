@@ -918,6 +918,15 @@ struct EqualityGroups {
             y[root(y, a)] = root(y, b);
     }
 };
+bool externalReference(const Sketch& sketch, const SketchPointRef& reference)
+{
+    return !reference.entityId.empty() && sketchModelReference(sketch, reference.entityId);
+}
+void joinInternalReferences(EqualityGroups& groups, const Sketch& sketch, const SketchRelation& relation)
+{
+    if (!externalReference(sketch, relation.first) && !externalReference(sketch, relation.second))
+        groups.join(relation);
+}
 void setPoint(Sketch& sketch, const SketchPointRef& ref, Point2 point) {
     if (ref.role == PointRole::Origin) return;
     auto found = std::find_if(sketch.entities.begin(), sketch.entities.end(), [&](const SketchEntity& entity) { return entity.id == ref.entityId; });
@@ -936,17 +945,25 @@ Point2 sketchPointValue(const Sketch& sketch, const SketchPointRef& reference)
         return {0, 0};
     }
     if (reference.entityId.empty()) fail("A sketch point requires a stable entity ID.");
-    const auto found = std::find_if(sketch.entities.begin(), sketch.entities.end(), [&](const SketchEntity& entity) { return entity.id == reference.entityId; });
-    if (found == sketch.entities.end()) fail("Sketch point refers to a missing entity.");
-    if (reference.role == PointRole::Center && isCircular(found->kind)) return circularCenter(*found);
-    if (reference.role == PointRole::Midpoint && found->kind == EntityKind::Line)return {(found->first.x+found->second.x)/2,(found->first.y+found->second.y)/2};
-    if(found->kind==EntityKind::Point && reference.role==PointRole::First)return found->first;
-    if(found->kind==EntityKind::Spline && isSplinePoint(reference.role))return found->splinePoints.at(int(reference.role)-int(PointRole::SplineInterior));
-    if (found->kind == EntityKind::Line || found->kind == EntityKind::Rectangle || found->kind == EntityKind::Arc || found->kind == EntityKind::Spline) {
-        if (reference.role == PointRole::First) return found->first;
-        if (reference.role == PointRole::Second) return found->second;
+    const auto& found = referencedSketchEntity(sketch, reference.entityId);
+    if (reference.role == PointRole::Center && isCircular(found.kind)) return circularCenter(found);
+    if (reference.role == PointRole::Midpoint && found.kind == EntityKind::Line)return {(found.first.x+found.second.x)/2,(found.first.y+found.second.y)/2};
+    if(found.kind==EntityKind::Point && reference.role==PointRole::First)return found.first;
+    if(found.kind==EntityKind::Spline && isSplinePoint(reference.role))return found.splinePoints.at(int(reference.role)-int(PointRole::SplineInterior));
+    if (found.kind == EntityKind::Line || found.kind == EntityKind::Rectangle || found.kind == EntityKind::Arc || found.kind == EntityKind::Spline) {
+        if (reference.role == PointRole::First) return found.first;
+        if (reference.role == PointRole::Second) return found.second;
     }
     fail("Sketch point role does not belong to this entity type.");
+}
+
+const SketchEntity& referencedSketchEntity(const Sketch& sketch, const std::string& id)
+{
+    const auto found = std::find_if(sketch.entities.begin(), sketch.entities.end(),
+                                    [&](const auto& entity) { return entity.id == id; });
+    if (found != sketch.entities.end()) return *found;
+    if (const auto* reference = sketchModelReference(sketch, id)) return reference->geometry;
+    fail("Sketch point refers to a missing entity.");
 }
 
 std::vector<std::pair<SketchPointRef, Point2>> sketchPoints(const Sketch& sketch)
@@ -970,8 +987,8 @@ std::vector<std::pair<SketchPointRef, Point2>> sketchPoints(const Sketch& sketch
 
 namespace {
 const SketchEntity& referencedEntity(const Sketch& sketch,const SketchPointRef& ref) {
-    const auto found=std::find_if(sketch.entities.begin(),sketch.entities.end(),[&](const auto& e){return e.id==ref.entityId;});
-    if(ref.entityId.empty() || found==sketch.entities.end())fail("Constraint refers to a missing entity.");return *found;
+    if(ref.entityId.empty())fail("Constraint refers to a missing entity.");
+    return referencedSketchEntity(sketch, ref.entityId);
 }
 void validDimension(const Sketch& sketch,const SketchDimension& d) {
     finiteCoordinate(d.value);finiteCoordinate(d.annotation.x);finiteCoordinate(d.annotation.y);
@@ -1021,6 +1038,25 @@ void validateSketchConstraintReferences(const Sketch& sketch)
     validateRelationGroups(sketch);
     if(sketch.relations.size()>4000 || sketch.dimensions.size()>4000)fail("Sketch exceeds the prototype constraint limit.");
     (void)sketchPoints(sketch);validatePolygons(sketch,false);validateSketchModifiers(sketch);
+    std::set<std::string> referenceIds;
+    for (const auto& reference : sketch.modelReferences) {
+        if (!stableIdentifier(reference.id) || !referenceIds.insert(reference.id).second ||
+            std::any_of(sketch.entities.begin(), sketch.entities.end(), [&](const auto& entity) { return entity.id == reference.id; }) ||
+            !stableIdentifier(reference.sourceFeature) ||
+            reference.topologyName.empty() || reference.topologyName.size() > 8192 ||
+            reference.geometry.id != reference.id)
+            fail("Invalid or duplicate sketch model reference.");
+        if ((reference.kind != SketchModelReferenceKind::Vertex && reference.kind != SketchModelReferenceKind::Edge) ||
+            (reference.kind == SketchModelReferenceKind::Vertex && reference.geometry.kind != EntityKind::Point) ||
+            (reference.kind == SketchModelReferenceKind::Edge && reference.geometry.kind != EntityKind::Line &&
+             reference.geometry.kind != EntityKind::Circle))
+            fail("Unsupported sketch model reference geometry.");
+        finiteCoordinate(reference.geometry.first.x); finiteCoordinate(reference.geometry.first.y);
+        finiteCoordinate(reference.geometry.second.x); finiteCoordinate(reference.geometry.second.y);
+        if (reference.geometry.kind == EntityKind::Line && distance(reference.geometry.first, reference.geometry.second) <= joiningTolerance)
+            fail("A projected model edge must have nonzero length.");
+        if (reference.geometry.kind == EntityKind::Circle) positiveLength(reference.geometry.radius, "Projected circle radius");
+    }
     validateSketchOffsets(sketch);std::set<std::string> ids;
     for(const auto& relation:sketch.relations) {
         if(relation.first.role==PointRole::Midpoint || relation.second.role==PointRole::Midpoint)fail("Midpoint snaps must use a Midpoint relation with real point references.");
@@ -1028,7 +1064,7 @@ void validateSketchConstraintReferences(const Sketch& sketch)
         (void)sketchPointValue(sketch,relation.first);(void)sketchPointValue(sketch,relation.second);
         if(isNewRelation(relation.kind)){validateNewRelation(sketch,relation,false);continue;}
         if(relation.kind==RelationKind::FixedPoint) {
-            if(relation.first.role==PointRole::Origin || relation.second.role!=PointRole::Origin || !relation.second.entityId.empty())fail("Fixed point must reference a sketch point and a stored anchor.");
+            if(relation.first.role==PointRole::Origin || externalReference(sketch,relation.first) || relation.second.role!=PointRole::Origin || !relation.second.entityId.empty())fail("Fixed point must reference a sketch point and a stored anchor.");
             finiteCoordinate(relation.fixedPosition.x);finiteCoordinate(relation.fixedPosition.y);continue;
         }
         if(pointKey(relation.first)==pointKey(relation.second))fail("A relation requires distinct references.");
@@ -1049,10 +1085,20 @@ void validateSketchConstraintReferences(const Sketch& sketch)
 Sketch canonicalizeSketchEqualities(const Sketch& sketch,const std::vector<std::pair<SketchPointRef,Point2>>& extraAnchors)
 {
     validateSketchConstraintReferences(sketch);EqualityGroups groups(sketch);
-    for(const auto& relation:sketch.relations)if(relation.kind==RelationKind::Coincident||relation.kind==RelationKind::Concentric||relation.kind==RelationKind::Horizontal||relation.kind==RelationKind::Vertical)groups.join(relation);
+    for(const auto& relation:sketch.relations)if(relation.kind==RelationKind::Coincident||relation.kind==RelationKind::Concentric||relation.kind==RelationKind::Horizontal||relation.kind==RelationKind::Vertical)joinInternalReferences(groups,sketch,relation);
     auto result=sketch;std::map<std::size_t,double> x,y;
     const auto anchor=[&](const SketchPointRef& ref,Point2 point){const auto index=groups.index(ref);x[EqualityGroups::root(groups.x,index)]=point.x;y[EqualityGroups::root(groups.y,index)]=point.y;};
+    const auto anchorCoordinate=[&](const SketchPointRef& ref,Point2 point,bool horizontal,bool vertical){const auto index=groups.index(ref);if(horizontal)x[EqualityGroups::root(groups.x,index)]=point.x;if(vertical)y[EqualityGroups::root(groups.y,index)]=point.y;};
     anchor({},{});for(const auto& r:sketch.relations)if(r.kind==RelationKind::FixedPoint)anchor(r.first,r.fixedPosition);
+    for(const auto& r:sketch.relations) {
+        const bool firstExternal=externalReference(sketch,r.first),secondExternal=externalReference(sketch,r.second);
+        if(firstExternal==secondExternal)continue;
+        const auto& fixed=firstExternal?r.first:r.second;const auto& moving=firstExternal?r.second:r.first;
+        const auto value=sketchPointValue(sketch,fixed);
+        if(r.kind==RelationKind::Coincident || r.kind==RelationKind::Concentric)anchor(moving,value);
+        else if(r.kind==RelationKind::Horizontal)anchorCoordinate(moving,value,false,true);
+        else if(r.kind==RelationKind::Vertical)anchorCoordinate(moving,value,true,false);
+    }
     for(const auto& r:sketch.relations)if(r.kind==RelationKind::FixedEntity){anchor(r.first,r.fixedPosition);const auto& e=referencedEntity(sketch,r.first);if(e.kind==EntityKind::Line)anchor({e.id,PointRole::Second},r.fixedSecond);}
     for (const auto& link : sketch.projections) {
         const auto& e = referencedEntity(sketch, {link.entityId, PointRole::First});
@@ -1075,7 +1121,7 @@ void validateSketchRelations(const Sketch& sketch)
         const auto first = sketchPointValue(sketch, relation.first), second = sketchPointValue(sketch, relation.second);
         if(isNewRelation(relation.kind)){
             validateNewRelation(sketch,relation,true);
-            if(relation.kind==RelationKind::Concentric)groups.join(relation);
+            if(relation.kind==RelationKind::Concentric)joinInternalReferences(groups,sketch,relation);
             continue;
         }
         if (relation.kind == RelationKind::Horizontal || relation.kind == RelationKind::Vertical) {
@@ -1101,7 +1147,7 @@ void validateSketchRelations(const Sketch& sketch)
         auto a = pointKey(relation.first), b = pointKey(relation.second);
         if (b < a) std::swap(a, b);
         if (!signatures.emplace(static_cast<int>(relation.kind), a, b).second) fail("Duplicate sketch relation.");
-        groups.join(relation);
+        joinInternalReferences(groups,sketch,relation);
         if ((relation.kind == RelationKind::Coincident || relation.kind==RelationKind::Concentric || relation.kind == RelationKind::Vertical) && first.x != second.x)
             fail("Sketch relation is not satisfied: connected X coordinates must be identical.");
         if ((relation.kind == RelationKind::Coincident || relation.kind==RelationKind::Concentric || relation.kind == RelationKind::Horizontal) && first.y != second.y)
@@ -1151,7 +1197,7 @@ Sketch editSketchEntity(const Sketch& sketch, const SketchEntity& replacement)
     const auto old = std::find_if(sketch.entities.begin(), sketch.entities.end(), [&](const SketchEntity& entity) { return entity.id == replacement.id; });
     if (replacement.id.empty() || old == sketch.entities.end()) fail("Cannot edit a sketch entity without its existing stable ID.");
     if (old->kind != replacement.kind) fail("Editing cannot change a sketch entity type.");
-    const bool solverConstraints=std::any_of(sketch.entities.begin(),sketch.entities.end(),
+    const bool solverConstraints=!sketch.modelReferences.empty() || std::any_of(sketch.entities.begin(),sketch.entities.end(),
         [](const auto& e){return e.kind==EntityKind::Arc || e.kind==EntityKind::Spline;}) || !sketch.offsets.empty() || !sketch.projections.empty() || !sketch.replications.empty() || !sketch.polygons.empty() || !sketch.dimensions.empty() || std::any_of(sketch.relations.begin(),sketch.relations.end(),[](const auto& r){return int(r.kind)>=int(RelationKind::FixedPoint);});
     if(solverConstraints) {
         SolveOptions options;
@@ -1172,7 +1218,7 @@ Sketch editSketchEntity(const Sketch& sketch, const SketchEntity& replacement)
     }
     *std::find_if(candidate.entities.begin(), candidate.entities.end(), [&](const SketchEntity& entity) { return entity.id == replacement.id; }) = replacement;
     EqualityGroups groups(sketch);
-    for (const auto& relation : sketch.relations) groups.join(relation);
+    for (const auto& relation : sketch.relations) joinInternalReferences(groups,sketch,relation);
     std::map<std::size_t, double> anchorsX, anchorsY;
     const auto anchor = [](auto& anchors, std::size_t group, double value) {
         if (!std::isfinite(value) || std::abs(value) > coordinateLimit) fail("Sketch coordinates must be finite and within the prototype limit.");
@@ -1204,7 +1250,7 @@ Sketch editSketchEntity(const Sketch& sketch, const SketchEntity& replacement)
 std::vector<SketchPointRef> coincidentSketchPoints(const Sketch& sketch,const SketchPointRef& reference)
 {
     EqualityGroups groups(sketch);
-    for(const auto& relation:sketch.relations) if(relation.kind==RelationKind::Coincident || relation.kind==RelationKind::Concentric) groups.join(relation);
+    for(const auto& relation:sketch.relations) if(relation.kind==RelationKind::Coincident || relation.kind==RelationKind::Concentric) joinInternalReferences(groups,sketch,relation);
     const auto root=EqualityGroups::root(groups.x,groups.index(reference));
     std::vector<SketchPointRef> result;
     for(std::size_t i=0;i<groups.points.size();++i)
@@ -1214,9 +1260,11 @@ std::vector<SketchPointRef> coincidentSketchPoints(const Sketch& sketch,const Sk
 
 bool areSketchPointsCoincident(const Sketch& sketch, const SketchPointRef& first, const SketchPointRef& second)
 {
+    if (externalReference(sketch, first) || externalReference(sketch, second))
+        return samePoint(sketchPointValue(sketch, first), sketchPointValue(sketch, second));
     EqualityGroups groups(sketch);
     for(const auto& relation:sketch.relations)
-        if(relation.kind==RelationKind::Coincident || relation.kind==RelationKind::Concentric) groups.join(relation);
+        if(relation.kind==RelationKind::Coincident || relation.kind==RelationKind::Concentric) joinInternalReferences(groups,sketch,relation);
     return EqualityGroups::root(groups.x,groups.index(first)) == EqualityGroups::root(groups.x,groups.index(second));
 }
 
@@ -1224,14 +1272,14 @@ Sketch moveSketchPoint(const Sketch& sketch, const SketchPointRef& reference, Po
                       const std::optional<SketchPointRef>& target, bool preserveCircleRadius)
 {
     validate(sketch);
-    if(reference.role==PointRole::Origin || sketchProjection(sketch,reference.entityId))
+    if(reference.role==PointRole::Origin || sketchProjection(sketch,reference.entityId) || sketchModelReference(sketch,reference.entityId))
         fail("Reference geometry is fixed and cannot be dragged.");
     (void)sketchPointValue(sketch,reference);
     if(target) {
         if(pointKey(reference)==pointKey(*target)) fail("A point cannot be joined to itself.");
         position=sketchPointValue(sketch,*target);
     }
-    const bool solverConstraints=std::any_of(sketch.entities.begin(),sketch.entities.end(),
+    const bool solverConstraints=!sketch.modelReferences.empty() || std::any_of(sketch.entities.begin(),sketch.entities.end(),
         [](const auto& e){return e.kind==EntityKind::Arc || e.kind==EntityKind::Spline;}) || !sketch.offsets.empty() || !sketch.projections.empty() || !sketch.replications.empty() || !sketch.polygons.empty() || !sketch.dimensions.empty() || std::any_of(sketch.relations.begin(),sketch.relations.end(),[](const auto& r){return int(r.kind)>=int(RelationKind::FixedPoint);});
     const bool midpointTarget=target && target->role==PointRole::Midpoint;
     if(reference.role==PointRole::Midpoint)fail("Drag an endpoint or attached point to change a line midpoint.");
@@ -1267,7 +1315,7 @@ Sketch moveSketchPoint(const Sketch& sketch, const SketchPointRef& reference, Po
     // Mouse motion is a request along the remaining degrees of freedom. A
     // rectangle corner sharing the origin's X or Y must still resize the free
     // coordinate, even when the cursor leaves that axis by a few pixels.
-    EqualityGroups groups(sketch);for(const auto& relation:sketch.relations)groups.join(relation);
+    EqualityGroups groups(sketch);for(const auto& relation:sketch.relations)joinInternalReferences(groups,sketch,relation);
     const auto index=groups.index(reference);
     const bool fixedX=EqualityGroups::root(groups.x,index)==EqualityGroups::root(groups.x,0);
     const bool fixedY=EqualityGroups::root(groups.y,index)==EqualityGroups::root(groups.y,0);
@@ -1323,6 +1371,7 @@ Sketch removeSketchEntity(const Sketch& sketch, const std::string& entityId)
     candidate.dimensions.erase(std::remove_if(candidate.dimensions.begin(),candidate.dimensions.end(),[&](const SketchDimension& dimension) {
         return dimension.first.entityId==entityId || dimension.second.entityId==entityId;
     }),candidate.dimensions.end());
+    pruneUnusedSketchModelReferences(candidate);
     validate(candidate);
     return candidate;
 }
