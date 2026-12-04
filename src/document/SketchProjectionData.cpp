@@ -86,6 +86,43 @@ SketchProjection edgeOption(const Sketch& sketch, const TopoDS_Edge& edge,
     return option;
 }
 
+SketchEntity projectVertex(const Sketch& sketch, const TopoDS_Vertex& vertex)
+{
+    const auto frame = sketchAxes(sketch);
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Vec delta(frame.Location(), point);
+    return {EntityKind::Point,
+            {delta.Dot(gp_Vec(frame.XDirection())), delta.Dot(gp_Vec(frame.YDirection()))}};
+}
+
+SketchReferenceOption modelEdgeOption(const Sketch& sketch, const TopoDS_Edge& edge,
+                                     const std::string& body, const TopologyNames& names,
+                                     int index)
+{
+    SketchReferenceOption option;
+    option.kind = SketchModelReferenceKind::Edge;
+    option.sourceFeature = body;
+    option.topologyName = names.nameOf(edge);
+    option.topologyIndex = index;
+    require(!option.topologyName.empty(), "This model edge has no unique persistent name.");
+    option.geometry = projectEdge(sketch, edge);
+    return option;
+}
+
+SketchReferenceOption modelVertexOption(const Sketch& sketch, const TopoDS_Vertex& vertex,
+                                        const std::string& body, const TopologyNames& names,
+                                        int index)
+{
+    SketchReferenceOption option;
+    option.kind = SketchModelReferenceKind::Vertex;
+    option.sourceFeature = body;
+    option.topologyName = names.nameOf(vertex);
+    option.topologyIndex = index;
+    require(!option.topologyName.empty(), "This model point has no unique persistent name.");
+    option.geometry = projectVertex(sketch, vertex);
+    return option;
+}
+
 void addFaceEdges(TopTools_IndexedMapOfShape& edges, const TopoDS_Face& face, bool innerLoops)
 {
     require(BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane,
@@ -150,6 +187,29 @@ void detail::refreshSketchProjections(
     }
 }
 
+void detail::refreshSketchModelReferences(
+    modeling::Sketch& sketch, const std::map<std::string, modeling::TopologyNames>& namedBodies)
+{
+    for (auto& reference : sketch.modelReferences) {
+        const auto body = namedBodies.find(reference.sourceFeature);
+        require(body != namedBodies.end(), "Sketch model reference requires an earlier solid.");
+        if (reference.kind == modeling::SketchModelReferenceKind::Edge) {
+            const auto edge = TopoDS::Edge(body->second.resolve(reference.topologyName, TopAbs_EDGE));
+            auto projected = projectEdge(sketch, edge);
+            require(projected.kind == reference.geometry.kind, "The referenced model edge changed curve type.");
+            projected.id = reference.id;
+            projected.construction = true;
+            reference.geometry = std::move(projected);
+        } else {
+            const auto vertex = TopoDS::Vertex(body->second.resolve(reference.topologyName, TopAbs_VERTEX));
+            auto projected = projectVertex(sketch, vertex);
+            projected.id = reference.id;
+            projected.construction = true;
+            reference.geometry = std::move(projected);
+        }
+    }
+}
+
 std::vector<modeling::SketchProjection> PartDocument::sketchBoundaryReferences(
     const modeling::Sketch& sketch) const
 {
@@ -172,6 +232,38 @@ std::vector<modeling::SketchProjection> PartDocument::sketchBoundaryReferences(
         {
             // Unsupported edges stay visible as solid geometry.
         }
+    return result;
+}
+
+std::vector<modeling::SketchReferenceOption> PartDocument::sketchModelReferences(
+    const std::string& sketchId, const modeling::Sketch& sketch) const
+{
+    const auto sketchFeature = std::find_if(m_features.begin(), m_features.end(), [&](const auto& feature) {
+        return feature.id == sketchId && feature.kind == FeatureKind::Sketch;
+    });
+    if (sketchFeature == m_features.end())
+        return {};
+    std::string sourceFeature;
+    for (auto feature = m_features.begin(); feature != sketchFeature; ++feature)
+        if (isSolidFeature(feature->kind)) sourceFeature = feature->id;
+    if (sourceFeature.empty()) return {};
+    const auto shape = m_bodies.find(sourceFeature);
+    const auto names = m_namedBodies.find(sourceFeature);
+    if (shape == m_bodies.end() || names == m_namedBodies.end()) return {};
+
+    TopTools_IndexedMapOfShape edges, vertices;
+    TopExp::MapShapes(shape->second, TopAbs_EDGE, edges);
+    TopExp::MapShapes(shape->second, TopAbs_VERTEX, vertices);
+    std::vector<modeling::SketchReferenceOption> result;
+    result.reserve(std::size_t(edges.Extent() + vertices.Extent()));
+    // Put vertices first so a model corner wins an equal-distance snap against
+    // the endpoint of its incident edge.
+    for (int i = 1; i <= vertices.Extent(); ++i)
+        try { result.push_back(modelVertexOption(sketch, TopoDS::Vertex(vertices(i)), sourceFeature, names->second, i)); }
+        catch (const std::exception&) { }
+    for (int i = 1; i <= edges.Extent(); ++i)
+        try { result.push_back(modelEdgeOption(sketch, TopoDS::Edge(edges(i)), sourceFeature, names->second, i)); }
+        catch (const std::exception&) { }
     return result;
 }
 

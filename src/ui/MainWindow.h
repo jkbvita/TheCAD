@@ -62,7 +62,7 @@ private:
     void startSmartDimension();
     void closeSmartDimension();
     void smartReferencePicked(const QString& id,int role);
-    void smartBodyReferencePicked(const modeling::SketchProjection& projection,int role);
+    void smartBodyReferencePicked(const modeling::SketchReferenceOption& reference,int role);
     const modeling::Sketch& smartDimensionSketch() const;
     void updateSmartPreview(modeling::Point2 point);
     void placeSmartDimension(modeling::Point2 point);
@@ -88,7 +88,8 @@ private:
     void applyRelation();
     void showRelationsContext(QPoint position);
     void hideRelationsContext();
-    void applyContextRelation(modeling::RelationKind,const std::vector<std::string>&);
+    void applyContextRelation(modeling::RelationKind,const std::vector<std::string>&,
+                              const std::vector<modeling::SketchReferenceOption>&);
     void deleteRelation(const std::string& id);
     void applyContextConstruction(const std::vector<std::string>&);
     void initializeSelectionUi(QMenu* viewMenu);

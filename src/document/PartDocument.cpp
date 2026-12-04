@@ -156,6 +156,13 @@ void PartDocument::apply(std::vector<Feature> features, bool validateDependencie
                         if (std::find(expected.begin(), expected.end(), link.sourceFeature) == expected.end())
                             expected.push_back(link.sourceFeature);
                 }
+                if (!feature.sketch.modelReferences.empty())
+                {
+                    detail::refreshSketchModelReferences(feature.sketch, namedBodies);
+                    for (const auto& reference : feature.sketch.modelReferences)
+                        if (std::find(expected.begin(), expected.end(), reference.sourceFeature) == expected.end())
+                            expected.push_back(reference.sourceFeature);
+                }
                 modeling::validateSketchConstraintReferences(feature.sketch);
                 modeling::attachDimensionAnnotations(feature.sketch);
                 feature.sketch=modeling::requireSolvedSketch(modeling::solvePlanarSketch(feature.sketch));

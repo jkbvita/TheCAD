@@ -68,6 +68,14 @@ struct FaceAttachment {
     gp_Ax3 frame;
     std::string topologyName;
 };
+enum class SketchModelReferenceKind { Edge, Vertex };
+// A projected, associative reference to existing model topology. It is not a
+// sketch entity and is never included in sketch profiles or normal geometry.
+struct SketchModelReference {
+    std::string id, sourceFeature, topologyName;
+    SketchModelReferenceKind kind = SketchModelReferenceKind::Edge;
+    SketchEntity geometry;
+};
 struct Sketch {
     SketchPlane plane = SketchPlane::XY;
     std::vector<SketchEntity> entities;
@@ -83,6 +91,7 @@ struct Sketch {
         std::string entityId, sourceFeature, edgeName, startVertex;
     };
     std::vector<Projection> projections;
+    std::vector<SketchModelReference> modelReferences;
     struct Replication {
         std::string source, target, mirrorLine;
         Point2 offset;
@@ -99,6 +108,8 @@ struct Sketch {
 };
 // Point references address the immutable local origin or stable entity IDs.
 Point2 sketchPointValue(const Sketch& sketch, const SketchPointRef& reference);
+const SketchEntity& referencedSketchEntity(const Sketch& sketch, const std::string& id);
+const SketchModelReference* sketchModelReference(const Sketch& sketch, const std::string& id);
 std::vector<std::pair<SketchPointRef, Point2>> sketchPoints(const Sketch& sketch);
 void validateSketchConstraintReferences(const Sketch& sketch);
 void validateSketchRelations(const Sketch& sketch);

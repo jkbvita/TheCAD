@@ -55,6 +55,23 @@ public:
                 if(!linked){unknowns.push_back(&p.x);unknowns.push_back(&p.y);}
             }
         }
+        // Model references participate in equations as fixed, projected
+        // geometry without becoming sketch entities or solver unknowns.
+        for (auto& reference : sketch.modelReferences) {
+            auto& entity = reference.geometry;
+            if (entity.id.empty()) throw std::runtime_error("Model references require stable IDs.");
+            const auto firstRole = entity.kind == EntityKind::Circle ? PointRole::Center : PointRole::First;
+            points.emplace(std::make_pair(entity.id, int(firstRole)), GCS::Point(&entity.first.x, &entity.first.y));
+            if (isCircular(entity.kind)) {
+                GCS::Circle circle; circle.center = point({entity.id, PointRole::Center}); circle.rad = &entity.radius;
+                circles.emplace(entity.id, circle);
+            }
+            if (entity.kind == EntityKind::Line) {
+                points.emplace(std::make_pair(entity.id, int(PointRole::Second)), GCS::Point(&entity.second.x, &entity.second.y));
+                GCS::Line line; line.p1 = point({entity.id, PointRole::First}); line.p2 = point({entity.id, PointRole::Second});
+                lines.emplace(entity.id, line);
+            }
+        }
     }
     GCS::Point& point(const SketchPointRef& ref) {
         const auto found=points.find({ref.entityId,int(ref.role)});if(found==points.end())throw std::runtime_error("Constraint references a missing point.");return found->second;
@@ -331,13 +348,13 @@ public:
     void addTargets(GCS::System& system,const SolveOptions& options) {
         for(const auto& target:options.pointTargets) {
             finiteValue(target.position.x,"Target X");finiteValue(target.position.y,"Target Y");
-            if(target.point.role==PointRole::Origin||sketchProjection(sketch,target.point.entityId))
+            if(target.point.role==PointRole::Origin||sketchProjection(sketch,target.point.entityId)||sketchModelReference(sketch,target.point.entityId))
                 throw std::runtime_error("The reference geometry is fixed.");
             auto& p=point(target.point);const int id=target.hard?tag("edit:"+target.point.entityId):-1;
             system.addConstraintCoordinateX(p,constant(target.position.x),id);system.addConstraintCoordinateY(p,constant(target.position.y),id);
         }
         for(const auto& target:options.radiusTargets) {
-            if(sketchProjection(sketch,target.first))throw std::runtime_error("Projected geometry follows its source edge.");
+            if(sketchProjection(sketch,target.first)||sketchModelReference(sketch,target.first))throw std::runtime_error("Referenced model geometry is fixed and follows its source.");
             finiteValue(target.second,"Radius target");if(target.second<=1e-7)throw std::runtime_error("Radius must be above kernel tolerance.");
             system.addConstraintCircleRadius(circles.at(target.first),constant(target.second),tag("edit:"+target.first));
         }
@@ -445,6 +462,7 @@ Sketch setSketchDimension(const Sketch& sketch,const SketchDimension& dimension)
 Sketch removeSketchDimension(const Sketch& sketch,const std::string& id) {
     auto candidate=sketch;const auto found=std::find_if(candidate.dimensions.begin(),candidate.dimensions.end(),[&](const auto& d){return d.id==id;});
     if(found==candidate.dimensions.end())throw std::runtime_error("Unknown dimension.");candidate.dimensions.erase(found);
+    pruneUnusedSketchModelReferences(candidate);
     return requireSolvedSketch(solvePlanarSketch(candidate));
 }
 Sketch setSketchRelation(const Sketch& sketch,const SketchRelation& relation) {
@@ -464,6 +482,7 @@ Sketch removeSketchRelation(const Sketch& sketch,const std::string& id) {
     const auto group=found->groupId;
     if(group.empty())candidate.relations.erase(found);
     else candidate.relations.erase(std::remove_if(candidate.relations.begin(),candidate.relations.end(),[&](const auto& r){return r.groupId==group;}),candidate.relations.end());
+    pruneUnusedSketchModelReferences(candidate);
     return requireSolvedSketch(solvePlanarSketch(candidate));
 }
 }

@@ -6,7 +6,7 @@
 namespace thecad::modeling {
 namespace {
 constexpr double pi=3.14159265358979323846;
-const SketchEntity& entity(const Sketch& sketch,const std::string& id){const auto found=std::find_if(sketch.entities.begin(),sketch.entities.end(),[&](const auto& e){return e.id==id;});if(found==sketch.entities.end())throw std::runtime_error("The selected sketch entity is unavailable.");return *found;}
+const SketchEntity& entity(const Sketch& sketch,const std::string& id){return referencedSketchEntity(sketch,id);}
 Point2 vector(const SketchEntity& e){return {e.second.x-e.first.x,e.second.y-e.first.y};}
 double cross(Point2 a,Point2 b){return a.x*b.y-a.y*b.x;}
 double angle(Point2 a){double result=std::atan2(a.y,a.x);return result<0?result+2*pi:result;}

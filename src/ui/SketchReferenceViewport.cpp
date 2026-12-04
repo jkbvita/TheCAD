@@ -13,7 +13,7 @@ namespace thecad::ui
 {
 using namespace modeling;
 
-void CadViewport::setSketchBoundaryReferences(std::vector<SketchProjection> references)
+void CadViewport::setSketchBoundaryReferences(std::vector<SketchReferenceOption> references)
 {
     m_sketchBoundaryReferences = std::move(references);
     m_boundarySnap.reset();
@@ -39,10 +39,13 @@ std::optional<CadViewport::BoundarySnap> CadViewport::boundarySnapAt(
             }
         };
         Point2 onCurve;
-        if (e.kind == EntityKind::Line)
+        if (m_sketchBoundaryReferences[i].kind == SketchModelReferenceKind::Vertex || e.kind == EntityKind::Point)
         {
             testPoint(PointRole::First, e.first);
-            testPoint(PointRole::Second, e.second);
+            onCurve = e.first;
+        }
+        else if (e.kind == EntityKind::Line)
+        {
             testPoint(PointRole::Midpoint, {(e.first.x + e.second.x) / 2,
                                           (e.first.y + e.second.y) / 2});
             const double dx = e.second.x - e.first.x, dy = e.second.y - e.first.y;
@@ -73,7 +76,7 @@ std::optional<CadViewport::BoundarySnap> CadViewport::boundarySnapAt(
 void CadViewport::attachBoundarySnap(Sketch& sketch, SketchPointRef point, const BoundarySnap& snap)
 {
     const auto& option = m_sketchBoundaryReferences.at(snap.index);
-    const auto id = useSketchProjection(sketch, option, true);
+    const auto id = useSketchModelReference(sketch, option);
     const auto circle = option.geometry.kind == EntityKind::Circle;
     const auto kind = snap.role == PointRole::Midpoint ? RelationKind::Midpoint :
         snap.role ? RelationKind::Coincident : circle ? RelationKind::PointOnCircle : RelationKind::PointOnLine;

@@ -172,7 +172,10 @@ std::vector<CadViewport::PickCandidate> CadViewport::selectionCandidates(const Q
                 if(owner.IsNull()||owner->Selectable()!=m_presentation||!owner->HasShape())continue;
                 const auto shape=owner->Shape();SelectionKind kind;TopAbs_ShapeEnum type=shape.ShapeType();
                 if(type==TopAbs_VERTEX)kind=SelectionKind::Vertex;else if(type==TopAbs_EDGE)kind=SelectionKind::Edge;else if(type==TopAbs_FACE)kind=SelectionKind::Face;else if(type==TopAbs_SOLID)kind=SelectionKind::Body;else continue;
-                if (m_sketchEditing && kind != SelectionKind::Edge && kind != SelectionKind::Face)
+                if (m_sketchEditing && kind != SelectionKind::Edge && kind != SelectionKind::Face &&
+                    kind != SelectionKind::Vertex)
+                    continue;
+                if (m_sketchConversionPicking && kind != SelectionKind::Edge && kind != SelectionKind::Face)
                     continue;
                 const auto& map=type==TopAbs_FACE?m_selectionFaces:type==TopAbs_EDGE?m_selectionEdges:type==TopAbs_VERTEX?m_selectionVertices:m_selectionBodies;const int index=map.FindIndex(shape);if(index<=0)continue;
                 if((type==TopAbs_EDGE&&m_seamEdges.count(index))||(type==TopAbs_VERTEX&&m_artificialVertices.count(index)))continue;
@@ -226,6 +229,23 @@ std::vector<CadViewport::PickCandidate> CadViewport::selectionCandidates(const Q
     std::vector<modeling::SelectionCandidate> values;for(const auto& c:candidates)values.push_back(c.value);
     const auto ordered=policy.order(std::move(values),hidden);std::vector<PickCandidate> result;
     for(const auto& value:ordered){const auto found=std::find_if(candidates.begin(),candidates.end(),[&](const auto& c){return c.value.reference==value.reference;});result.push_back(*found);}return result;
+}
+std::vector<modeling::SketchReferenceOption> CadViewport::selectedSketchModelReferences() const
+{
+    std::vector<modeling::SketchReferenceOption> result;
+    if (!m_sketchEditing) return result;
+    for (const auto& selected : m_selection.items()) {
+        if (selected.kind != SelectionKind::Edge && selected.kind != SelectionKind::Vertex) continue;
+        const auto kind = selected.kind == SelectionKind::Edge
+            ? modeling::SketchModelReferenceKind::Edge : modeling::SketchModelReferenceKind::Vertex;
+        const auto option = std::find_if(m_sketchBoundaryReferences.begin(), m_sketchBoundaryReferences.end(),
+            [&](const auto& reference) {
+                return reference.kind == kind && reference.sourceFeature == selected.featureId &&
+                       reference.topologyIndex == selected.index;
+            });
+        if (option != m_sketchBoundaryReferences.end()) result.push_back(*option);
+    }
+    return result;
 }
 void CadViewport::previewCandidate(const std::optional<PickCandidate>& candidate){
     if(isReady()&&!m_selectionHover.IsNull())m_graphics.context()->Remove(m_selectionHover,Standard_False);m_selectionHover.Nullify();

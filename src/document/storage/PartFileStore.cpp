@@ -637,9 +637,9 @@ PartDocument PartFileStore::decode(const QByteArray& bytes)
     if (root.value("units") != QJsonValue("mm"))
         fail("Unsupported units; this prototype supports millimeters only.");
     const auto versionValue = root.value("version");
-    if (!versionValue.isDouble() || versionValue.toDouble() < 1 || versionValue.toDouble() > 27 ||
+    if (!versionValue.isDouble() || versionValue.toDouble() < 1 || versionValue.toDouble() > 28 ||
         versionValue.toDouble() != std::floor(versionValue.toDouble()))
-        fail("Unsupported part document version; expected versions 1 through 27.");
+        fail("Unsupported part document version; expected versions 1 through 28.");
     const int version = versionValue.toInt();
     if (!root.value("features").isArray())
         fail("Part features must be an ordered array.");
@@ -718,6 +718,8 @@ PartDocument PartFileStore::decode(const QByteArray& bytes)
                     for (const auto* key : {"projections", "replications"})
                         if (object.contains(key))
                             expected.insert(key);
+                if (version >= 28 && object.contains("modelReferences"))
+                    expected.insert("modelReferences");
                 if (version >= 21 && object.contains("offsets"))
                     expected.insert("offsets");
                 fields(object, expected, "Sketch feature");
@@ -801,6 +803,33 @@ PartDocument PartFileStore::decode(const QByteArray& bytes)
                             id.toStdString(), source.toStdString(),
                             stringValue(link["edge"], "Projected edge").toStdString(),
                             link["startVertex"].toString().toStdString()});
+                    }
+                }
+                if (object.contains("modelReferences"))
+                {
+                    const auto list = object["modelReferences"].toArray();
+                    if (!object["modelReferences"].isArray() || list.size() > int(maximumEntities))
+                        fail("Invalid sketch model reference list.");
+                    for (const auto& entry : list)
+                    {
+                        const auto reference = entry.toObject();
+                        fields(reference, {"id", "feature", "topology", "kind", "geometry"}, "Sketch model reference");
+                        const auto id = stringValue(reference["id"], "Model reference ID").toStdString();
+                        const auto source = stringValue(reference["feature"], "Model reference source").toStdString();
+                        const auto topology = stringValue(reference["topology"], "Model reference topology").toStdString();
+                        const auto kind = stringValue(reference["kind"], "Model reference kind");
+                        validId(id); validId(source);
+                        modeling::SketchModelReference modelReference;
+                        modelReference.id = id;
+                        modelReference.sourceFeature = source;
+                        modelReference.topologyName = topology;
+                        if (kind == "edge") modelReference.kind = modeling::SketchModelReferenceKind::Edge;
+                        else if (kind == "vertex") modelReference.kind = modeling::SketchModelReferenceKind::Vertex;
+                        else fail("Unsupported sketch model reference kind.");
+                        modelReference.geometry = readEntity(reference["geometry"], version);
+                        if (modelReference.geometry.id != id)
+                            fail("Sketch model reference geometry ID does not match its reference.");
+                        feature.sketch.modelReferences.push_back(std::move(modelReference));
                     }
                 }
                 if (object.contains("replications"))
@@ -1129,6 +1158,17 @@ QByteArray PartFileStore::encode(const PartDocument& document)
                                              {"edge", q(link.edgeName)}, {"startVertex", q(link.startVertex)}});
                 object["projections"] = links;
             }
+            if (!feature.sketch.modelReferences.empty())
+            {
+                QJsonArray references;
+                for (const auto& reference : feature.sketch.modelReferences)
+                    references.append(QJsonObject{{"id", q(reference.id)},
+                                                  {"feature", q(reference.sourceFeature)},
+                                                  {"topology", q(reference.topologyName)},
+                                                  {"kind", reference.kind == modeling::SketchModelReferenceKind::Edge ? "edge" : "vertex"},
+                                                  {"geometry", writeEntity(reference.geometry)}});
+                object["modelReferences"] = references;
+            }
             if (!feature.sketch.replications.empty())
             {
                 QJsonArray copies;
@@ -1292,6 +1332,8 @@ QByteArray PartFileStore::encode(const PartDocument& document)
     }
     for(const auto& feature:document.features())if(feature.kind==FeatureKind::Sketch &&
         std::any_of(feature.sketch.entities.begin(),feature.sketch.entities.end(),[](const auto& e){return e.kind==modeling::EntityKind::Spline;}))version=27;
+    for (const auto& feature : document.features())
+        if (feature.kind == FeatureKind::Sketch && !feature.sketch.modelReferences.empty()) version = 28;
     const QJsonObject root{{"format", "TheCAD.Part"},
                            {"version", version},
                            {"units", "mm"},

@@ -78,6 +78,8 @@ public:
     const std::vector<Feature>& features() const { return m_features; }
     modeling::Sketch sketchOnFace(int faceIndex) const;
     std::vector<modeling::SketchProjection> sketchBoundaryReferences(const modeling::Sketch& sketch) const;
+    std::vector<modeling::SketchReferenceOption> sketchModelReferences(const std::string& sketchId,
+                                                                        const modeling::Sketch& sketch) const;
     modeling::Sketch convertSketchGeometry(const std::string& sketchId, const modeling::Sketch& sketch,
                                           const std::vector<modeling::SelectionRef>& selection,
                                           bool innerLoops, bool construction) const;

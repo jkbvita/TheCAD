@@ -8,7 +8,7 @@
 #include <stdexcept>
 namespace thecad::modeling {
 namespace {
-const SketchEntity& entity(const Sketch& s,const std::string& id){const auto e=std::find_if(s.entities.begin(),s.entities.end(),[&](const auto& v){return v.id==id;});if(e==s.entities.end())throw std::runtime_error("Selected geometry is unavailable.");return *e;}
+const SketchEntity& entity(const Sketch& s,const std::string& id){return referencedSketchEntity(s,id);}
 SketchPointRef ref(const SketchEntity& e){return {e.id,isCircular(e.kind)?PointRole::Center:PointRole::First};}
 double length(const SketchEntity& e){return e.kind==EntityKind::Circle?6.28318530717958647692*e.radius:std::hypot(e.second.x-e.first.x,e.second.y-e.first.y);}
 void require(bool v,const char* text){if(!v)throw std::runtime_error(text);}
@@ -22,7 +22,10 @@ case RelationKind::Collinear:return "Collinear";case RelationKind::Equal:return 
 }return "Unsupported relation";}
 std::vector<RelationKind> availableRelations(const Sketch& s,const std::vector<std::string>& ids){
     if(ids.empty() || std::set<std::string>(ids.begin(),ids.end()).size()!=ids.size())return {};
-    std::vector<const SketchEntity*> selected;for(const auto& id:ids){auto e=std::find_if(s.entities.begin(),s.entities.end(),[&](const auto& v){return v.id==id;});if(e==s.entities.end())return {};selected.push_back(&*e);}
+    std::vector<const SketchEntity*> selected;bool hasSketchEntity=false,allSketchEntities=true;for(const auto& id:ids){auto e=std::find_if(s.entities.begin(),s.entities.end(),[&](const auto& v){return v.id==id;});if(e==s.entities.end()){if(!sketchModelReference(s,id))return {};allSketchEntities=false;selected.push_back(&referencedSketchEntity(s,id));}else{hasSketchEntity=true;selected.push_back(&*e);}}
+    // SolidWorks requires at least one sketch entity in a relation. Model
+    // geometry can anchor it, but model geometry is never constrained to itself.
+    if(!hasSketchEntity)return {};
     const auto all=[&](EntityKind kind){return std::all_of(selected.begin(),selected.end(),[&](const auto* e){return e->kind==kind;});};
     const bool lines=all(EntityKind::Line),circles=all(EntityKind::Circle),points=all(EntityKind::Point);
     const bool circular=std::all_of(selected.begin(),selected.end(),[](const auto* e){return isCircular(e->kind);});
@@ -44,7 +47,7 @@ std::vector<RelationKind> availableRelations(const Sketch& s,const std::vector<s
         if((a==EntityKind::Point && b==EntityKind::Circle)||(b==EntityKind::Point && a==EntityKind::Circle)){result.push_back(RelationKind::Concentric);result.push_back(RelationKind::PointOnCircle);}
         if((a==EntityKind::Point && b==EntityKind::Line)||(b==EntityKind::Point && a==EntityKind::Line)){result.push_back(RelationKind::PointOnLine);result.push_back(RelationKind::Midpoint);}
     }
-    if(lines || circles || points || std::all_of(selected.begin(),selected.end(),[](const auto* e){return e->kind==EntityKind::Line || e->kind==EntityKind::Circle || e->kind==EntityKind::Point;}))result.push_back(RelationKind::FixedEntity);
+    if(allSketchEntities && (lines || circles || points || std::all_of(selected.begin(),selected.end(),[](const auto* e){return e->kind==EntityKind::Line || e->kind==EntityKind::Circle || e->kind==EntityKind::Point;})))result.push_back(RelationKind::FixedEntity);
     return result;
 }
 std::vector<RelationGroup> relationGroups(const Sketch& sketch){
@@ -72,7 +75,7 @@ Sketch addSelectionRelations(const Sketch& s,RelationKind kind,const std::vector
     auto candidate=s;int n=0;
     const auto add=[&](SketchPointRef a,SketchPointRef b,const SketchEntity* frozen=nullptr){SketchRelation r;r.id=prefix+"-"+std::to_string(++n);r.kind=kind;r.first=a;r.second=b;if(frozen){r.fixedPosition=frozen->first;r.fixedSecond=frozen->second;r.fixedRadius=frozen->radius;}candidate.relations.push_back(r);};
     if(kind==RelationKind::FixedEntity){for(const auto& id:ids){const auto& e=entity(s,id);add(ref(e),{},&e);}}
-    else if((kind==RelationKind::Horizontal || kind==RelationKind::Vertical) && entity(s,ids.front()).kind==EntityKind::Line){for(const auto& id:ids)add({id,PointRole::First},{id,PointRole::Second});}
+    else if((kind==RelationKind::Horizontal || kind==RelationKind::Vertical) && entity(s,ids.front()).kind==EntityKind::Line){for(const auto& id:ids)if(!sketchModelReference(s,id))add({id,PointRole::First},{id,PointRole::Second});}
     else if(kind==RelationKind::PointOnLine || kind==RelationKind::PointOnCircle || kind==RelationKind::Midpoint){const auto& a=entity(s,ids[0]);const auto& b=entity(s,ids[1]);add(ref(a.kind==EntityKind::Point?a:b),ref(a.kind==EntityKind::Point?b:a));}
     else for(std::size_t i=1;i<ids.size();++i)add(ref(entity(s,ids[0])),ref(entity(s,ids[i])));
     if(kind==RelationKind::Equal || kind==RelationKind::EqualCurveLength)for(std::size_t i=s.relations.size();i<candidate.relations.size();++i)candidate.relations[i].groupId=prefix;
@@ -87,6 +90,7 @@ void validateNewRelation(const Sketch& s,const SketchRelation& r,bool geometry){
         const auto p=sketchPointValue(s,r.first);if(geometry)require(std::hypot(p.x-(b.first.x+b.second.x)/2,p.y-(b.first.y+b.second.y)/2)<1e-6,"Midpoint relation is not satisfied.");return;
     }
     if(r.kind==RelationKind::FixedEntity){
+        require(!sketchModelReference(s,a.id),"Model reference geometry is fixed by its source and cannot receive a Fix relation.");
         require(a.kind==EntityKind::Line || a.kind==EntityKind::Circle || a.kind==EntityKind::Point,"Fix supports lines, circles and points.");
         require(r.first.role==ref(a).role && r.second.role==PointRole::Origin && r.second.entityId.empty(),"Invalid fixed-entity references.");
         for(const double value:{r.fixedPosition.x,r.fixedPosition.y,r.fixedSecond.x,r.fixedSecond.y,r.fixedRadius})require(std::isfinite(value)&&std::abs(value)<=1e9,"Invalid fixed-entity snapshot.");

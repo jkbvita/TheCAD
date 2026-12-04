@@ -140,8 +140,11 @@ private slots:
         QTRY_VERIFY(v->isReady());
         treeSelect(window, id);
         command(window, "actionEditFeature");
-        QCOMPARE(v->m_sketchBoundaryReferences.size(), std::size_t(4));
-        const auto& edge = v->m_sketchBoundaryReferences.front().geometry;
+        const auto edgeOption = std::find_if(v->m_sketchBoundaryReferences.begin(), v->m_sketchBoundaryReferences.end(), [](const auto& reference) {
+            return reference.kind == modeling::SketchModelReferenceKind::Edge && reference.geometry.kind == modeling::EntityKind::Line;
+        });
+        QVERIFY(edgeOption != v->m_sketchBoundaryReferences.end());
+        const auto& edge = edgeOption->geometry;
         const Point2 midpoint{(edge.first.x + edge.second.x) / 2, (edge.first.y + edge.second.y) / 2};
         const auto click = [&](Point2 p) {
             QTest::mouseClick(v, Qt::LeftButton, Qt::NoModifier, v->screenPoint(p).toPoint());
@@ -151,9 +154,11 @@ private slots:
         QVERIFY(v->m_boundarySnap);
         QCOMPARE(v->m_boundarySnap->role, std::optional<PointRole>(PointRole::Midpoint));
         click(midpoint);
-        QCOMPARE(v->m_sketch->projections.size(), std::size_t(1));
+        QVERIFY(v->m_sketch->projections.empty());
+        QCOMPARE(v->m_sketch->modelReferences.size(), std::size_t(1));
         QCOMPARE(v->m_sketch->relations.front().kind, RelationKind::Midpoint);
-        QVERIFY(v->m_sketch->entities.front().construction);
+        QCOMPARE(v->m_sketch->entities.size(), std::size_t(1));
+        QCOMPARE(v->m_sketch->entities.front().kind, EntityKind::Point);
         command(window, "actionUndo");
         QVERIFY(v->m_sketch->entities.empty());
         command(window, "actionLine");

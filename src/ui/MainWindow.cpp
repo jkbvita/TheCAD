@@ -933,10 +933,15 @@ void MainWindow::selectionChanged()
 }
 void MainWindow::updateDocumentUi()
 {
-    std::string bodyId;for(const auto& feature:m_session.document().features())if(document::isSolidFeature(feature.kind))bodyId=feature.id;
+    std::string bodyId;
+    for (const auto& feature : m_session.document().features()) {
+        if (!m_session.editingSketchId().empty() && feature.id == m_session.editingSketchId()) break;
+        if (document::isSolidFeature(feature.kind)) bodyId = feature.id;
+    }
     m_viewport->setSelectionFeatureIds(bodyId,m_session.editingSketchId());
     if (m_session.editingSketch())
-        m_viewport->setSketchBoundaryReferences(m_session.document().sketchBoundaryReferences(*m_session.editingSketch()));
+        m_viewport->setSketchBoundaryReferences(m_session.document().sketchModelReferences(
+            m_session.editingSketchId(), *m_session.editingSketch()));
     refreshReferenceGeometry();
     const QString name = m_session.path().isEmpty() ? "Untitled.thepart" : QFileInfo(m_session.path()).fileName();
     setWindowTitle(name + "[*] - TheCAD");
@@ -1122,6 +1127,13 @@ void MainWindow::planeSelectionCanceled()
 }
 void MainWindow::startSketchEditing(const document::Feature& feature)
 {
+    // Sketch references may only target geometry that exists before the
+    // sketch in feature history. Roll the displayed body back with it so
+    // viewport edge/vertex picks resolve against that same source topology.
+    if (!m_viewport->setShape(m_session.document().solidBefore(feature.id))) {
+        reportError("The model before this sketch could not be displayed.");
+        return;
+    }
     m_selectingPlane = false;
     m_selectedPlane.reset();
     m_viewport->setSelectedReferencePlane({});

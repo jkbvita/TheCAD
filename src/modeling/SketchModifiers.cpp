@@ -66,6 +66,13 @@ const Sketch::Projection* sketchProjection(const Sketch& sketch, const std::stri
     return found == sketch.projections.end() ? nullptr : &*found;
 }
 
+const SketchModelReference* sketchModelReference(const Sketch& sketch, const std::string& id)
+{
+    const auto found = std::find_if(sketch.modelReferences.begin(), sketch.modelReferences.end(),
+                                    [&](const auto& reference) { return reference.id == id; });
+    return found == sketch.modelReferences.end() ? nullptr : &*found;
+}
+
 std::string useSketchProjection(Sketch& sketch, const SketchProjection& option, bool construction)
 {
     for (const auto& link : sketch.projections)
@@ -86,6 +93,51 @@ std::string useSketchProjection(Sketch& sketch, const SketchProjection& option, 
     sketch.entities.push_back(item);
     sketch.projections.push_back(link);
     return link.entityId;
+}
+
+std::string useSketchModelReference(Sketch& sketch, const SketchReferenceOption& option)
+{
+    require(!option.sourceFeature.empty() && !option.topologyName.empty(),
+            "The selected model reference has no stable topology name.");
+    const bool validGeometry = option.kind == SketchModelReferenceKind::Vertex
+        ? option.geometry.kind == EntityKind::Point
+        : option.geometry.kind == EntityKind::Line || option.geometry.kind == EntityKind::Circle;
+    require(validGeometry, "This model geometry cannot be used as a sketch reference.");
+    for (const auto& reference : sketch.modelReferences)
+        if (reference.kind == option.kind && reference.sourceFeature == option.sourceFeature &&
+            reference.topologyName == option.topologyName)
+            return reference.id;
+
+    std::set<std::string> reserved;
+    for (const auto& entity : sketch.entities)
+        if (!entity.id.empty()) reserved.insert(entity.id);
+    for (const auto& reference : sketch.modelReferences)
+        if (!reference.id.empty()) reserved.insert(reference.id);
+    std::string id;
+    for (std::size_t index = 1;; ++index) {
+        id = "model-reference-" + std::to_string(index);
+        if (!reserved.count(id)) break;
+    }
+    sketch.modelReferences.push_back({id, option.sourceFeature, option.topologyName,
+                                      option.kind, option.geometry});
+    sketch.modelReferences.back().geometry.id = id;
+    sketch.modelReferences.back().geometry.construction = true;
+    return id;
+}
+
+void pruneUnusedSketchModelReferences(Sketch& sketch)
+{
+    std::set<std::string> used;
+    for (const auto& relation : sketch.relations) {
+        if (!relation.first.entityId.empty()) used.insert(relation.first.entityId);
+        if (!relation.second.entityId.empty()) used.insert(relation.second.entityId);
+    }
+    for (const auto& dimension : sketch.dimensions) {
+        if (!dimension.first.entityId.empty()) used.insert(dimension.first.entityId);
+        if (!dimension.second.entityId.empty()) used.insert(dimension.second.entityId);
+    }
+    sketch.modelReferences.erase(std::remove_if(sketch.modelReferences.begin(), sketch.modelReferences.end(),
+        [&](const auto& reference) { return !used.count(reference.id); }), sketch.modelReferences.end());
 }
 
 void validateSketchModifiers(const Sketch& sketch)
