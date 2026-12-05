@@ -97,6 +97,7 @@ public:
     const std::vector<std::string>& selectedSketchDimensions() const {return m_selectedDimensions;}
     const TopoDS_Shape& displayedShape() const {return m_shape;}
     std::optional<modeling::SketchPointRef> selectedSketchPoint() const {return m_selectedPoint;}
+    const std::vector<modeling::SketchPointRef>& selectedSketchPoints() const {return m_selectedPoints;}
     void setConstraintErrors(const std::vector<std::string>& ids);
     void showSketchRelations(bool visible);
     void selectSketchRelation(const std::string& id);
@@ -339,6 +340,7 @@ private:
     std::optional<modeling::SketchPointRef> m_firstReference;
     std::optional<modeling::SketchPointRef> m_hoveredPoint;
     std::optional<modeling::SketchPointRef> m_selectedPoint;
+    std::vector<modeling::SketchPointRef> m_selectedPoints;
     std::string m_selectedEntity;
     std::vector<std::string> m_selectedEntities,m_selectedDimensions;
     void selectDimension(const std::string& id,bool toggle);

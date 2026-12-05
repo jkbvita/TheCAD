@@ -515,6 +515,7 @@ void CadViewport::beginSketch(const modeling::Sketch& sketch)
     m_hoveredPoint.reset();
     m_hoveredEntity.clear();m_hoveredDimension.clear();
     m_selectedPoint.reset();
+    m_selectedPoints.clear();
     m_selectedRelation.clear();m_hoveredRelation.clear();
     m_selectedEntity.clear();m_selectedEntities.clear();m_selectedDimensions.clear();m_deleteSequence.invalidate();
     setSketch(sketch);
@@ -540,6 +541,7 @@ void CadViewport::endSketch()
     m_hoveredPoint.reset();
     m_hoveredEntity.clear();m_hoveredDimension.clear();
     m_selectedPoint.reset();
+    m_selectedPoints.clear();
     m_selectedRelation.clear();m_hoveredRelation.clear();
     m_selectedEntity.clear();m_selectedEntities.clear();m_selectedDimensions.clear();m_deleteSequence.invalidate();
     m_sketch.reset();
@@ -785,7 +787,7 @@ void CadViewport::selectSketchTool()
 void CadViewport::selectSketchEntity(const QString& id)
 {
     m_selectedRelation.clear();
-    m_selectedEntity=id.toStdString();m_selectedEntities.clear();m_selectedDimensions.clear();m_selectedPoint.reset();
+    m_selectedEntity=id.toStdString();m_selectedEntities.clear();m_selectedDimensions.clear();m_selectedPoint.reset();m_selectedPoints.clear();
     if(!m_selectedEntity.empty())m_selectedEntities.push_back(m_selectedEntity);
     m_deleteSequence.invalidate();updatePointPresentation();updateConstraintPresentation();emit sketchSelectionChanged();
 }
@@ -795,7 +797,7 @@ void CadViewport::selectDimension(const std::string& id,bool toggle)
     if(!toggle){m_selectedEntities.clear();m_selectedDimensions.clear();}
     const auto found=std::find(m_selectedDimensions.begin(),m_selectedDimensions.end(),id);
     if(toggle && found!=m_selectedDimensions.end())m_selectedDimensions.erase(found);else m_selectedDimensions.push_back(id);
-    m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();m_selectedPoint.reset();
+    m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();m_selectedPoint.reset();m_selectedPoints.clear();
     emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));
     updatePointPresentation();updateConstraintPresentation();emit sketchSelectionChanged();
 }
@@ -823,6 +825,12 @@ void CadViewport::setSketch(const modeling::Sketch& sketch)
             pick.position = modeling::sketchPointValue(sketch, *pick.reference);
     }
     validReference(m_hoveredPoint); validReference(m_selectedPoint);
+    m_selectedPoints.erase(std::remove_if(m_selectedPoints.begin(),m_selectedPoints.end(),[&](const auto& reference) {
+        try { (void)modeling::sketchPointValue(sketch,reference); return false; }
+        catch(const std::exception&) { return true; }
+    }),m_selectedPoints.end());
+    if(!m_selectedPoint || std::find_if(m_selectedPoints.begin(),m_selectedPoints.end(),[&](const auto& point){return point.entityId==m_selectedPoint->entityId && point.role==m_selectedPoint->role;})==m_selectedPoints.end())
+        m_selectedPoint=m_selectedPoints.empty()?std::optional<modeling::SketchPointRef>{}:std::optional<modeling::SketchPointRef>{m_selectedPoints.back()};
     validReference(m_inference.target);validReference(m_inference.alignX);validReference(m_inference.alignY);
     if(std::none_of(sketch.entities.begin(),sketch.entities.end(),[&](const auto& entity){return entity.id==m_selectedEntity;}))
         m_selectedEntity.clear();
@@ -1032,7 +1040,9 @@ void CadViewport::updatePointPresentation()
         for(const auto& entry:modeling::sketchPoints(*m_sketch)) {
             const bool origin=entry.first.role==modeling::PointRole::Origin;
             const bool hovered=m_hoveredPoint && sameReference(*m_hoveredPoint,entry.first);
-            const bool selected=(m_selectedPoint && sameReference(*m_selectedPoint,entry.first)) || std::any_of(m_dimensionPoints.begin(),m_dimensionPoints.end(),[&](const auto& p){return sameReference(p,entry.first);});
+            const bool selected=(m_selectedPoint && sameReference(*m_selectedPoint,entry.first)) ||
+                std::any_of(m_selectedPoints.begin(),m_selectedPoints.end(),[&](const auto& p){return sameReference(p,entry.first);}) ||
+                std::any_of(m_dimensionPoints.begin(),m_dimensionPoints.end(),[&](const auto& p){return sameReference(p,entry.first);});
             const bool lineEndpoint=std::any_of(m_sketch->entities.begin(),m_sketch->entities.end(),[&](const auto& entity) {
                 return entity.id==entry.first.entityId && entity.kind==modeling::EntityKind::Line;
             });
@@ -1043,7 +1053,7 @@ void CadViewport::updatePointPresentation()
             const bool fixed=std::any_of(m_definition.fixedPoints.begin(),m_definition.fixedPoints.end(),[&](const auto& p){return sameReference(p,entry.first);});
             const bool projected=!entry.first.entityId.empty()&&modeling::sketchProjection(*m_sketch,entry.first.entityId)!=nullptr;
             const bool active=hovered||selected;
-            Quantity_Color color=active?Quantity_Color(Quantity_NOC_ORANGE):origin?Quantity_Color(Quantity_NOC_RED3):projected?Quantity_Color(Quantity_NOC_BLACK):fixed?viewportColor(ThemeColor::Defined):ThemeManager::instance().isDark()?viewportColor(ThemeColor::Underdefined):Quantity_Color(Quantity_NOC_BLUE);
+            const Quantity_Color color=selected?selectionBlue():hovered?hoverOrange():origin?Quantity_Color(Quantity_NOC_RED3):projected?Quantity_Color(Quantity_NOC_BLACK):fixed?viewportColor(ThemeColor::Defined):ThemeManager::instance().isDark()?viewportColor(ThemeColor::Underdefined):Quantity_Color(Quantity_NOC_BLUE);
             marker->SetZLayer(Graphic3d_ZLayerId_Topmost);
             marker->Attributes()->SetPointAspect(filledPoint(color,(active?9.0:origin?4.0:7.0)*devicePixelRatioF()));
             marker->SetInfiniteState(Standard_True);
@@ -1303,17 +1313,40 @@ void CadViewport::mousePressEvent(QMouseEvent* event)
         if(const auto id=relationAt(event->position())){setFocus(Qt::MouseFocusReason);selectSketchRelation(*id);event->accept();return;}
         m_selectedRelation.clear();
     }
-    if(event->button()==Qt::LeftButton && m_sketchEditing && event->modifiers().testFlag(Qt::ShiftModifier)){
+    if(event->button()==Qt::LeftButton && m_sketchEditing &&
+       (event->modifiers().testFlag(Qt::ShiftModifier)||event->modifiers().testFlag(Qt::ControlModifier))){
         if(m_tools.constraintPicking())emit constraintPickingCanceled();
         if(m_tools.drawing())selectSketchTool();
         setFocus(Qt::MouseFocusReason);m_selectionCursor=event->position().toPoint();m_selectedRelation.clear();
         if(!selectionPointAt(event->position()))if(const auto dimension=dimensionAt(event->position())){selectDimension(*dimension,true);event->accept();return;}
-        const auto point=selectionPointAt(event->position());const auto body=point?std::optional<std::string>(point->reference.entityId):entityAt(event->position());
-        m_selectedDimensions.clear();m_selectedPoint.reset();
+        const auto point=selectionPointAt(event->position());
+        m_selectedDimensions.clear();
+        if(point){
+            const auto found=std::find_if(m_selectedPoints.begin(),m_selectedPoints.end(),[&](const auto& selected){return sameReference(selected,point->reference);});
+            if(found==m_selectedPoints.end())m_selectedPoints.push_back(point->reference);else m_selectedPoints.erase(found);
+            m_selectedPoint=m_selectedPoints.empty()?std::optional<modeling::SketchPointRef>{}:std::optional<modeling::SketchPointRef>{m_selectedPoints.back()};
+            m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();
+            emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));
+            if(m_selectedPoint)emit sketchPointSelected(QString::fromStdString(m_selectedPoint->entityId),int(m_selectedPoint->role));
+            if(event->modifiers().testFlag(Qt::ShiftModifier))m_shiftSelectionChanged=true;
+            emit sketchSelectionChanged();updatePointPresentation();updateConstraintPresentation();event->accept();return;
+        }
+        // In a sketch, model vertices and edges are valid selectable references
+        // even before Convert Entities. Shift preserves the relation-toolbar
+        // workflow; Ctrl follows SOLIDWORKS' documented graphics multi-select.
+        const auto candidates=selectionCandidates(event->position());
+        const auto model=std::find_if(candidates.begin(),candidates.end(),[](const auto& candidate){
+            return candidate.value.reference.kind==modeling::SelectionKind::Vertex || candidate.value.reference.kind==modeling::SelectionKind::Edge;
+        });
+        if(model!=candidates.end()){
+            if(event->modifiers().testFlag(Qt::ShiftModifier))m_shiftSelectionChanged=true;
+            selectCandidate(*model,true);event->accept();return;
+        }
+        const auto body=entityAt(event->position());
         if(body && !body->empty()){
-            m_shiftSelectionChanged=true;
             const auto found=std::find(m_selectedEntities.begin(),m_selectedEntities.end(),*body);
             if(found==m_selectedEntities.end())m_selectedEntities.push_back(*body);else m_selectedEntities.erase(found);
+            if(event->modifiers().testFlag(Qt::ShiftModifier))m_shiftSelectionChanged=true;
         }
         m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();
         emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));emit sketchSelectionChanged();
@@ -1355,7 +1388,7 @@ void CadViewport::mousePressEvent(QMouseEvent* event)
             event->accept();return;
         }
         if(body && !body->empty()){m_selectedEntity=*body;m_selectedEntities={*body};m_selectedDimensions.clear();emit sketchEntitySelected(QString::fromStdString(*body));}
-        if(hit){m_selectedPoint=hit->reference;emit sketchPointSelected(QString::fromStdString(hit->reference.entityId),int(hit->reference.role));}
+        if(hit){m_selectedPoint=hit->reference;m_selectedPoints={hit->reference};emit sketchPointSelected(QString::fromStdString(hit->reference.entityId),int(hit->reference.role));}
         else if(!body){const auto position=sketchPosition(event->position());if(position)emit dimensionPlacementRequested(*position);}
         updatePointPresentation();event->accept();return;
     }
@@ -1400,6 +1433,7 @@ void CadViewport::mousePressEvent(QMouseEvent* event)
         } else {
             const auto hit = selectionPointAt(event->position());
             m_selectedPoint = hit ? std::optional<modeling::SketchPointRef>(hit->reference) : std::nullopt;
+            m_selectedPoints.clear();if(hit)m_selectedPoints.push_back(hit->reference);
             const auto body = hit ? std::optional<std::string>(hit->reference.entityId) : entityAt(event->position());
             if(!toggle){m_selectedEntities.clear();m_selectedDimensions.clear();}
             // A point belongs to an entity for reference/drag purposes, but selecting
@@ -1411,6 +1445,7 @@ void CadViewport::mousePressEvent(QMouseEvent* event)
             m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();
             emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));
             m_selectedPoint = hit ? std::optional<modeling::SketchPointRef>(hit->reference) : std::nullopt;
+            m_selectedPoints.clear();if(hit)m_selectedPoints.push_back(hit->reference);
             if (hit) { emit sketchPointSelected(QString::fromStdString(hit->reference.entityId), int(hit->reference.role)); }
             emit sketchSelectionChanged();
             std::optional<modeling::SketchPointRef> dragRef=hit?std::optional<modeling::SketchPointRef>(hit->reference):std::nullopt;
@@ -1639,7 +1674,7 @@ void CadViewport::keyReleaseEvent(QKeyEvent* event)
 bool CadViewport::finishSketchMultiSelection(){
     if(!m_shiftSelectionChanged)return false;
     m_shiftSelectionChanged=false;
-    if(m_sketchEditing && !m_tools.drawing() && !m_tools.constraintPicking() && !m_selectedEntities.empty())emit relationsContextRequested(m_selectionCursor);
+    if(m_sketchEditing && !m_tools.drawing() && !m_tools.constraintPicking() && m_selectedPoints.empty() && !m_selectedEntities.empty())emit relationsContextRequested(m_selectionCursor);
     return true;
 }
 

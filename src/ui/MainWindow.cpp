@@ -535,7 +535,13 @@ MainWindow::MainWindow(QWidget* parent)
             .arg(modeling::isSplinePoint(modeling::PointRole(role)) ? QString("Fit point %1").arg(role-int(modeling::PointRole::SplineInterior)+2) : role == int(modeling::PointRole::Second) ? "Endpoint" : role == int(modeling::PointRole::Center) ? "Center" : "Start point", id);
         statusBar()->showMessage(pointName + " selected. Snapping uses exact sketch coordinates.");
     });
-    connect(m_viewport,&CadViewport::sketchSelectionChanged,this,[this]{hideRelationsContext();updateActions();if(m_constraints && m_viewport->selectedSketchRelation().empty())updateConstraintDraft();if(m_sketchModifier)refreshSketchModifier(true);});
+    connect(m_viewport,&CadViewport::sketchSelectionChanged,this,[this]{
+        hideRelationsContext();
+        if(!m_viewport->selectedSketchPoint())m_constraintPoint.reset();
+        updateActions();
+        if(m_constraints && m_viewport->selectedSketchRelation().empty())updateConstraintDraft();
+        if(m_sketchModifier)refreshSketchModifier(true);
+    });
     connect(m_viewport, &CadViewport::sketchLineEditPointed, this, &MainWindow::updateSketchLineEdit);
     connect(m_viewport,&CadViewport::relationsContextRequested,this,&MainWindow::showRelationsContext);
     qApp->installEventFilter(this);

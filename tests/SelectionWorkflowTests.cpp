@@ -140,6 +140,21 @@ private slots:
         QTRY_VERIFY(v->isReady());
         treeSelect(window, id);
         command(window, "actionEditFeature");
+        std::vector<SketchReferenceOption> vertexOptions;
+        for(const auto& reference:v->m_sketchBoundaryReferences)
+            if(reference.kind==SketchModelReferenceKind::Vertex)vertexOptions.push_back(reference);
+        QVERIFY(vertexOptions.size()>=2);
+        command(window,"actionLine");
+        QTest::keyPress(v,Qt::Key_Shift);
+        for(std::size_t i=0;i<2;++i){
+            QTest::mouseClick(v,Qt::LeftButton,Qt::ShiftModifier,v->screenPoint(vertexOptions[i].geometry.first).toPoint());
+            QCOMPARE(v->selectedSketchModelReferences().size(),i+1);
+            QCOMPARE(v->selection().size(),i+1);
+        }
+        QTest::keyRelease(v,Qt::Key_Shift);
+        QVERIFY(!v->sketchTool());
+        QCOMPARE(v->selectedSketchModelReferences()[0].kind,SketchModelReferenceKind::Vertex);
+        v->clearSelection();
         const auto edgeOption = std::find_if(v->m_sketchBoundaryReferences.begin(), v->m_sketchBoundaryReferences.end(), [](const auto& reference) {
             return reference.kind == modeling::SketchModelReferenceKind::Edge && reference.geometry.kind == modeling::EntityKind::Line;
         });
@@ -164,7 +179,8 @@ private slots:
         command(window, "actionLine");
         click(midpoint);
         click({-11, 7});
-        QCOMPARE(v->m_sketch->projections.size(), std::size_t(1));
+        QVERIFY(v->m_sketch->projections.empty());
+        QCOMPARE(v->m_sketch->modelReferences.size(), std::size_t(1));
         QCOMPARE(v->m_sketch->relations.front().kind, RelationKind::Midpoint);
         QCOMPARE(v->m_sketch->entities.front().kind, EntityKind::Line);
         QVERIFY(!v->m_sketch->entities.front().construction);
@@ -173,7 +189,8 @@ private slots:
 
         command(window, "actionSmartDimension");
         click(midpoint);
-        QCOMPARE(v->m_sketch->projections.size(), std::size_t(1));
+        QVERIFY(v->m_sketch->projections.empty());
+        QCOMPARE(v->m_sketch->modelReferences.size(), std::size_t(1));
         QTest::keyClick(v, Qt::Key_Escape);
         QVERIFY(v->m_sketch->projections.empty());
         command(window, "actionSmartDimension");
