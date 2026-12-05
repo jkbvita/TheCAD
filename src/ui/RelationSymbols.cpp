@@ -88,7 +88,7 @@ void CadViewport::showSketchRelations(bool visible){m_showRelations=visible;m_ho
 void CadViewport::selectSketchRelation(const std::string& id){
     if(!m_sketch)return;const auto r=std::find_if(m_sketch->relations.begin(),m_sketch->relations.end(),[&](const auto& r){return r.id==id;});if(r==m_sketch->relations.end())return;
     const auto groups=modeling::relationGroups(*m_sketch);const auto group=std::find_if(groups.begin(),groups.end(),[&](const auto& g){return std::find(g.relationIds.begin(),g.relationIds.end(),id)!=g.relationIds.end();});
-    m_selectedRelation=group->id;m_selectedEntities=group->entityIds;m_selectedDimensions.clear();m_selectedPoint.reset();
+    m_selectedRelation=group->id;m_selectedEntities=group->entityIds;m_selectedDimensions.clear();m_selectedPoint.reset();m_selectedPoints.clear();
     m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.front();emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));emit sketchRelationSelected(QString::fromStdString(m_selectedRelation));emit sketchSelectionChanged();updatePointPresentation();updateConstraintPresentation();update();
 }
 }

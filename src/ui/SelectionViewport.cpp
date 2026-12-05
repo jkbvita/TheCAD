@@ -50,8 +50,9 @@ std::vector<SelectionRef> CadViewport::selection() const {
     std::vector<SelectionRef> result;
     if(!m_selectedRelation.empty())result.push_back({SelectionKind::Relation,m_sketchFeatureId,m_selectedRelation});
     else {
-        if(m_selectedPoint)result.push_back({SelectionKind::SketchPoint,m_sketchFeatureId,m_selectedPoint->entityId,m_selectedPoint->role});
-        for(const auto& id:m_selectedEntities)if(!m_selectedPoint||m_selectedPoint->entityId!=id)result.push_back({SelectionKind::SketchEntity,m_sketchFeatureId,id});
+        if(!m_selectedPoints.empty())for(const auto& point:m_selectedPoints)result.push_back({SelectionKind::SketchPoint,m_sketchFeatureId,point.entityId,point.role});
+        else if(m_selectedPoint)result.push_back({SelectionKind::SketchPoint,m_sketchFeatureId,m_selectedPoint->entityId,m_selectedPoint->role});
+        for(const auto& id:m_selectedEntities)result.push_back({SelectionKind::SketchEntity,m_sketchFeatureId,id});
         for(const auto& id:m_selectedDimensions)result.push_back({SelectionKind::Dimension,m_sketchFeatureId,id});
     }
     result.insert(result.end(),m_selection.items().begin(),m_selection.items().end());
@@ -89,7 +90,7 @@ void CadViewport::prepareBodyPicking(){
 void CadViewport::clearSelection(){
     m_treeBodySelected=false;m_treeFeatureFaces.clear();m_selection.clear();m_nativeSelections.clear();m_selectedSolidFace=0;m_selectedDatum.clear();m_selectedPlane.reset();
     m_hoveredDatum.clear();m_hoveredPlane.reset();m_hoveredPoint.reset();m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredRelation.clear();
-    m_selectedPoint.reset();m_selectedEntities.clear();m_selectedDimensions.clear();m_selectedEntity.clear();m_selectedRelation.clear();
+    m_selectedPoint.reset();m_selectedPoints.clear();m_selectedEntities.clear();m_selectedDimensions.clear();m_selectedEntity.clear();m_selectedRelation.clear();
     refreshNativeSelection();
     previewCandidate({});updateDatumStyles();updatePlaneStyles();updatePointPresentation();updateConstraintPresentation();
     emit selectionChanged();if(m_sketchEditing)emit sketchSelectionChanged();else {emit solidFaceSelected(0);emit datumSelected({});}update();
@@ -326,19 +327,30 @@ void CadViewport::selectCandidate(const PickCandidate& item,bool toggle,bool dir
     if(m_sketchEditing && !modeling::isTopology(ref.kind)){
         if(ref.kind==SelectionKind::Dimension)selectDimension(ref.entityId,toggle);
         else if(ref.kind==SelectionKind::Relation)selectSketchRelation(ref.entityId);
+        else if(ref.kind==SelectionKind::SketchPoint){
+            const modeling::SketchPointRef point{ref.entityId,ref.role};
+            const auto found=std::find_if(m_selectedPoints.begin(),m_selectedPoints.end(),[&](const auto& selected){return selected.entityId==point.entityId && selected.role==point.role;});
+            if(toggle && found!=m_selectedPoints.end())m_selectedPoints.erase(found);
+            else if(found==m_selectedPoints.end())m_selectedPoints.push_back(point);
+            m_selectedPoint=m_selectedPoints.empty()?std::optional<modeling::SketchPointRef>{}:std::optional<modeling::SketchPointRef>{m_selectedPoints.back()};
+            m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();m_selectedRelation.clear();
+            emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));
+            if(m_selectedPoint)emit sketchPointSelected(QString::fromStdString(m_selectedPoint->entityId),int(m_selectedPoint->role));
+            updatePointPresentation();updateConstraintPresentation();emit sketchSelectionChanged();
+        }
         else {
             if(!toggle){m_selectedEntities.clear();m_selectedDimensions.clear();}
             const auto found=std::find(m_selectedEntities.begin(),m_selectedEntities.end(),ref.entityId);
             if(toggle&&found!=m_selectedEntities.end())m_selectedEntities.erase(found);else if(!ref.entityId.empty())m_selectedEntities.push_back(ref.entityId);
-            m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();m_selectedRelation.clear();m_selectedPoint.reset();
-            if(ref.kind==SelectionKind::SketchPoint)m_selectedPoint=modeling::SketchPointRef{ref.entityId,ref.role};
+            m_selectedEntity=m_selectedEntities.empty()?"":m_selectedEntities.back();m_selectedRelation.clear();m_selectedPoint.reset();m_selectedPoints.clear();
+            if(ref.kind==SelectionKind::SketchPoint){m_selectedPoint=modeling::SketchPointRef{ref.entityId,ref.role};m_selectedPoints={*m_selectedPoint};}
             emit sketchEntitySelected(QString::fromStdString(m_selectedEntity));if(m_selectedPoint)emit sketchPointSelected(QString::fromStdString(ref.entityId),int(ref.role));
             updatePointPresentation();updateConstraintPresentation();emit sketchSelectionChanged();
         }
         emit selectionChanged();return;
     }
     if (m_sketchEditing && !toggle) {
-        m_selectedEntity.clear();m_selectedEntities.clear();m_selectedPoint.reset();
+        m_selectedEntity.clear();m_selectedEntities.clear();m_selectedPoint.reset();m_selectedPoints.clear();
         m_selectedDimensions.clear();m_selectedRelation.clear();
         updatePointPresentation();updateConstraintPresentation();
     }

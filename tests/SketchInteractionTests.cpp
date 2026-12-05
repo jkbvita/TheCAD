@@ -5,6 +5,9 @@
 #include "modeling/ConstraintSolver.h"
 #include "modeling/RelationCommands.h"
 #include "ui/CadViewport.h"
+#include "presentation/SelectionAppearance.h"
+#include <AIS_Point.hxx>
+#include <Geom_Point.hxx>
 #include "modeling/Box.h"
 #include <Graphic3d_Camera.hxx>
 #include <Graphic3d_ZLayerId.hxx>
@@ -230,6 +233,66 @@ private slots:
         QVERIFY(viewport->selectedSketchEntities().empty());
         QVERIFY(viewport->selectedSketchEntity().empty());
         QVERIFY(viewport->m_selectedEntityPresentation.IsNull());
+    }
+    void modifierSelectionTogglesMultipleSketchPointsWithoutSelectingTheirLines() {
+        using namespace modeling;
+        Sketch sketch;
+        sketch.entities={{EntityKind::Line,{-30,10},{35,10},1,"first"},
+                         {EntityKind::Line,{-30,-10},{35,-10},1,"second"}};
+        viewport->beginSketch(sketch);
+        viewport->selectSketchTool();
+        const auto choose=[&](Point2 p,Qt::KeyboardModifiers modifier){
+            QTest::mouseClick(viewport,Qt::LeftButton,modifier,pixel(p));
+        };
+        const auto markerColorAt=[&](Point2 point){
+            const auto world=sketchPoint(*viewport->m_sketch,point);
+            for(const auto& marker:viewport->m_pointPresentations)
+                if(marker->Component()->Pnt().Distance(world)<1e-7){
+                    const auto image=marker->Attributes()->PointAspect()->Aspect()->MarkerImage()->GetImage();
+                    return image->PixelColor(image->SizeX()/2,image->SizeY()/2).GetRGB();
+                }
+            return Quantity_Color(Quantity_NOC_WHITE);
+        };
+        choose({-30,10},Qt::ShiftModifier);
+        hover({-30,-10});
+        QVERIFY(markerColorAt({-30,10}).Distance(presentation::selectionBlue())<0.01);
+        QVERIFY(markerColorAt({-30,-10}).Distance(presentation::hoverOrange())<0.01);
+        choose({-30,-10},Qt::ShiftModifier);
+        QCOMPARE(viewport->selectedSketchPoints().size(),std::size_t(2));
+        QCOMPARE(viewport->selection().size(),std::size_t(2));
+        QVERIFY(viewport->selectedSketchEntities().empty());
+        QCOMPARE(viewport->selection()[0].kind,SelectionKind::SketchPoint);
+        QCOMPARE(viewport->selection()[1].kind,SelectionKind::SketchPoint);
+        QVERIFY(markerColorAt({-30,-10}).Distance(presentation::selectionBlue())<0.01);
+        choose({-30,10},Qt::ShiftModifier);
+        QCOMPARE(viewport->selectedSketchPoints().size(),std::size_t(1));
+        QCOMPARE(viewport->selectedSketchPoint()->entityId,std::string("second"));
+
+        choose({35,10},Qt::ControlModifier);
+        QCOMPARE(viewport->selectedSketchPoints().size(),std::size_t(2));
+        QCOMPARE(viewport->selectedSketchPoint()->entityId,std::string("first"));
+    }
+    void endpointAtOriginSelectsAndDragsTheSketchPoint() {
+        using namespace modeling;
+        Sketch sketch;
+        sketch.entities={{EntityKind::Line,{0,0},{35,10},1,"origin-line"}};
+        viewport->beginSketch(sketch);
+        viewport->selectSketchTool();
+        click({0,0});
+        QVERIFY(viewport->selectedSketchPoint());
+        QCOMPARE(viewport->selectedSketchPoint()->entityId,std::string("origin-line"));
+        QCOMPARE(viewport->selectedSketchPoint()->role,PointRole::First);
+        QVERIFY(viewport->selectedSketchEntities().empty());
+
+        QTest::mousePress(viewport,Qt::LeftButton,Qt::NoModifier,pixel({0,0}));
+        QVERIFY(viewport->m_pointDrag);
+        const auto target=pixel({15,12});
+        QMouseEvent motion(QEvent::MouseMove,target,viewport->mapToGlobal(target),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(viewport,&motion);
+        QVERIFY(viewport->m_pointDrag->candidate);
+        QTest::mouseRelease(viewport,Qt::LeftButton,Qt::NoModifier,target);
+        QVERIFY(std::hypot(viewport->m_sketch->entities[0].first.x-15,
+                           viewport->m_sketch->entities[0].first.y-12)<0.5);
     }
     void centerlineAndPolygonCreationPreviewAndDrag() {
         using namespace modeling;viewport->setSketchTool(EntityKind::Line,true);click({-30,-20});hover({30,-20});click({30,-20});
