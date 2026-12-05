@@ -1,7 +1,9 @@
 #include "viewport/SketchPicker.h"
 #include "viewport/DimensionPresenter.h"
 #include "viewport/CameraNavigation.h"
+#include "viewport/SketchViewFitting.h"
 #include <QCoreApplication>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 using namespace thecad;
@@ -51,6 +53,22 @@ int main(int argc, char** argv)
         radius.driving = false;
         require(viewport::DimensionPresenter::text(sketch, radius) == "(R5 mm)",
                 "Reference text changed");
+        modeling::Sketch framed;
+        framed.entities = {{modeling::EntityKind::Line, {-40, 20}, {0, 20}, 1, "line"},
+                           {modeling::EntityKind::Circle, {100, -20}, {}, 10, "circle"}};
+        const auto wideFrame = viewport::fitSketchView(framed, 2.0);
+        require(std::abs(wideFrame.center.x - 35.0) < 1e-12 &&
+                    std::abs(wideFrame.center.y + 5.0) < 1e-12,
+                "Sketch view does not center on off-origin geometry");
+        require(std::abs(wideFrame.verticalScale - 93.75) < 1e-12,
+                "Sketch view does not fit padded geometry extents");
+        const auto narrowFrame = viewport::fitSketchView(framed, 0.5);
+        require(std::abs(narrowFrame.verticalScale - 375.0) < 1e-12,
+                "Sketch view does not account for a narrow viewport");
+        const auto emptyFrame = viewport::fitSketchView({}, 1.5);
+        require(emptyFrame.center.x == 0.0 && emptyFrame.center.y == 0.0 &&
+                    emptyFrame.verticalScale == 100.0,
+                "Empty sketch should open at the default workspace scale");
         viewport::CameraNavigation camera;
         camera.begin(Qt::NoModifier, {1, 2}, {2, 4}, {10, 20, 30}, {});
         require(camera.mode() == viewport::CameraNavigation::Mode::Orbit && camera.anchor() &&

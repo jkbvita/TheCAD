@@ -23,6 +23,7 @@
 #include <TopExp_Explorer.hxx>
 #include "ui/CadViewport.h"
 #include "modeling/SketchSnapping.h"
+#include "viewport/SketchViewFitting.h"
 
 #include <AIS_Shape.hxx>
 #include <Geom_CartesianPoint.hxx>
@@ -862,21 +863,16 @@ void CadViewport::orientSketch()
     const auto normal = axes.Direction();
     const auto up = axes.YDirection();
     m_graphics.view()->Camera()->SetProjectionType(Graphic3d_Camera::Projection_Orthographic);
+    const auto frame = viewport::fitSketchView(*m_sketch,
+                                                double(width()) / std::max(1, height()));
+    const auto target = modeling::sketchPoint(*m_sketch, frame.center);
     // Changing the target also changes OCCT's view direction. Center first,
-    // then set the final normal/up frame, including when a body is off-origin.
-    m_graphics.view()->SetAt(axes.Location().X(),axes.Location().Y(),axes.Location().Z());
+    // then set the final normal/up frame, including when the sketch is offset.
+    m_camera.resetAnchor();
+    m_graphics.view()->SetAt(target.X(), target.Y(), target.Z());
     m_graphics.view()->SetProj(normal.X(), normal.Y(), normal.Z());
     m_graphics.view()->SetUp(up.X(), up.Y(), up.Z());
-    double span = 75.0;
-    for (const auto& entry : modeling::sketchPoints(*m_sketch)) {
-        span = std::max({span, std::abs(entry.second.x) * 1.25, std::abs(entry.second.y) * 1.25});
-    }
-    for (const auto& entity : m_sketch->entities) {
-        if (entity.kind == modeling::EntityKind::Circle)
-            span = std::max({span, (std::abs(entity.first.x)+entity.radius)*1.25,
-                                  (std::abs(entity.first.y)+entity.radius)*1.25});
-    }
-    m_graphics.view()->Camera()->SetScale(span * 2.0);
+    m_graphics.view()->Camera()->SetScale(frame.verticalScale);
     updateConstraintPresentation();
     update();
 }
