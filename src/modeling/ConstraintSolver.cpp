@@ -375,9 +375,33 @@ public:
         }
         std::set<std::pair<std::string,int>> pinned;
         for(const auto& r:sketch.relations)if(r.kind==RelationKind::FixedPoint)pinned.insert({r.first.entityId,int(r.first.role)});
+        const auto joinFixedAxis=[&](const std::string& id,const SketchEntity& line) {
+            if(line.kind!=EntityKind::Line)return;
+            const double dx=line.second.x-line.first.x,dy=line.second.y-line.first.y;
+            const double length=std::hypot(dx,dy);
+            if(length<=1e-12)return;
+            const double tolerance=1e-9*length;
+            if(std::abs(dy)<=tolerance)join(id,"world-horizontal",0);
+            else if(std::abs(dx)<=tolerance)join(id,"world-horizontal",1);
+        };
+        // Projected model edges and explicit model references have fixed
+        // orientations even though their geometry is intentionally absent
+        // from the solver's unknown vector. Include those known orientations
+        // when deciding whether a line-spacing dimension needs its own
+        // parallel equation; otherwise PlaneGCS reports the dimension as
+        // partially redundant when its parallel half duplicates H/V.
+        for(const auto& entity:sketch.entities)
+            if(sketchProjection(sketch,entity.id))joinFixedAxis(entity.id,entity);
+        for(const auto& reference:sketch.modelReferences)
+            joinFixedAxis(reference.geometry.id,reference.geometry);
+        for(const auto& relation:sketch.relations)if(relation.kind==RelationKind::FixedEntity) {
+            const auto entity=std::find_if(sketch.entities.begin(),sketch.entities.end(),[&](const auto& item){return item.id==relation.first.entityId;});
+            if(entity==sketch.entities.end() || entity->kind!=EntityKind::Line)continue;
+            auto fixed=*entity;fixed.first=relation.fixedPosition;fixed.second=relation.fixedSecond;
+            joinFixedAxis(fixed.id,fixed);
+        }
         for(const auto& e:sketch.entities)if(e.kind==EntityKind::Line && pinned.count({e.id,int(PointRole::First)}) && pinned.count({e.id,int(PointRole::Second)})) {
-            if(std::abs(e.second.y-e.first.y)<1e-9)join(e.id,"world-horizontal",0);
-            if(std::abs(e.second.x-e.first.x)<1e-9)join(e.id,"world-horizontal",1);
+            joinFixedAxis(e.id,e);
         }
         for(const auto& d:sketch.dimensions){if(d.id==dimension.id)break;if(d.driving && d.kind==DimensionKind::LineDistance)join(d.first.entityId,d.second.entityId,0);}
         std::map<std::string,int> seen;std::vector<std::string> queue{dimension.first.entityId};seen[queue.front()]=0;
