@@ -380,6 +380,23 @@ private slots:
         const auto stale=alternatives.front();v->setShape(window.document().shape());v->clearSelection();v->selectCandidate(stale);QVERIFY(v->selection().empty());
         QTest::mouseClick(v,Qt::LeftButton,Qt::NoModifier,QPoint(4,4));QVERIFY(v->selection().empty());QVERIFY(window.errors.isEmpty());window.setWindowModified(false);window.close();
     }
+    void pointerMovementDuringClickStillSelectsAndClears(){
+        using namespace modeling;QTemporaryDir temporary;auto doc=document::PartDocument::createBox({60,40,20});
+        SelectionWindow window;window.path=temporary.filePath("click-drag-selection.thepart");doc.save(window.path);
+        window.showMaximized();QVERIFY(QTest::qWaitForWindowExposed(&window));QVERIFY(window.openPartFile(window.path));
+        auto* v=window.findChild<CadViewport*>();QTRY_VERIFY(v->isReady());
+        v->m_graphics.view()->SetAt(30,20,20);v->m_graphics.view()->SetProj(0,0,1);v->m_graphics.view()->SetUp(0,1,0);v->m_graphics.view()->Camera()->SetScale(100);v->m_graphics.view()->Redraw();
+        const auto face=project(v,{20,15,20});const auto moved=face+QPoint(18,0);
+        QTest::mousePress(v,Qt::LeftButton,Qt::NoModifier,face);
+        QMouseEvent move(QEvent::MouseMove,moved,v->mapToGlobal(moved),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(v,&move);
+        QTest::mouseRelease(v,Qt::LeftButton,Qt::NoModifier,moved);
+        QCOMPARE(v->selection().size(),std::size_t(1));QCOMPARE(v->selection().front().kind,SelectionKind::Face);
+
+        const QPoint blank(4,4),blankMoved=blank+QPoint(18,0);QTest::mousePress(v,Qt::LeftButton,Qt::NoModifier,blank);
+        QMouseEvent blankMove(QEvent::MouseMove,blankMoved,v->mapToGlobal(blankMoved),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(v,&blankMove);
+        QTest::mouseRelease(v,Qt::LeftButton,Qt::NoModifier,blankMoved);QVERIFY(v->selection().empty());
+        QVERIFY(window.errors.isEmpty());window.setWindowModified(false);window.close();
+    }
     void constructionControlsAndReferenceVisibility(){
         using namespace modeling;QTemporaryDir temporary;auto doc=document::PartDocument::createEmpty();Sketch sketch;sketch.entities={{EntityKind::Line,{-20,10},{20,10},1,"line"},{EntityKind::Circle,{10,-10},{},6,"circle"}};sketch.relations={{"horizontal",RelationKind::Horizontal,{"line",PointRole::First},{"line",PointRole::Second}}};SketchDimension radius;radius.id="radius";radius.kind=DimensionKind::CircleRadius;radius.first={"circle",PointRole::Center};radius.value=6;sketch=setSketchDimension(sketch,radius);const auto id=doc.addSketch(sketch);
         DatumDefinition definition;definition.method=DatumMethod::PlaneOffset;GeometryReference base;base.source=ReferenceSource::BasePlane;base.index=0;definition.references={base};definition.value=10;const auto planeId=doc.addReferenceGeometry(definition);

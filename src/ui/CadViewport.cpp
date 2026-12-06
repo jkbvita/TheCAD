@@ -1594,8 +1594,26 @@ void CadViewport::mouseMoveEvent(QMouseEvent* event)
     if(m_regionClickCandidate && (event->position()-m_regionPressPosition).manhattanLength()>QApplication::startDragDistance())
         m_regionClickCandidate=false;
     if (m_planeClickCandidate
+        && event->buttons().testFlag(Qt::LeftButton)
         && (event->position() - m_planePressPosition).manhattanLength() > QApplication::startDragDistance()) {
         m_planeClickCandidate = false;
+        // A left drag in the regular viewport is not a camera gesture or a
+        // selection-box gesture. Preserve the click at its press location so
+        // small hand movement cannot turn a selection into a silent no-op.
+        if (!m_referenceCandidates.empty()) {
+            const int index = referenceCandidateAt(m_planePressPosition);
+            if (index >= 0)
+                emit referenceGeometryPicked(index);
+        } else {
+            const auto candidates = selectionCandidates(m_planePressPosition);
+            if (candidates.empty())
+                clearSelection();
+            else
+                selectCandidate(candidates.front(), event->modifiers().testFlag(Qt::ShiftModifier) ||
+                                                          event->modifiers().testFlag(Qt::ControlModifier),
+                                false);
+            updateSelectionHover(event->position());
+        }
     }
     if (isReady() && m_sketchEditing && m_camera.mode() == Navigation::None) {
         if (m_sketchLineEditPicking) {
