@@ -42,6 +42,21 @@ int main(int argc, char** argv)
                 "Unconverted model-edge body is not available for hover");
         require(!referencePicker.modelReferenceAt(externalReferences, {0, 0}, {0, 0}),
                 "Unconverted model edge accepts a distant hover");
+        auto externalVertex = externalEdge;
+        externalVertex.kind = modeling::SketchModelReferenceKind::Vertex;
+        externalVertex.topologyName = "vertex-1";
+        externalVertex.geometry = {modeling::EntityKind::Point, {45, 30}, {}, 1, "vertex-1"};
+        const auto vertexReference = referencePicker.modelReferenceAt({externalVertex}, {45, 30}, {45, 30});
+        require(vertexReference && vertexReference->index == 0 &&
+                    vertexReference->role == modeling::PointRole::First &&
+                    std::abs(vertexReference->point.x - 45) < 1e-12 &&
+                    std::abs(vertexReference->point.y - 30) < 1e-12,
+                "Unconverted model vertex is not available for hover and snapping");
+        auto externalCircle = externalEdge;
+        externalCircle.geometry = {modeling::EntityKind::Circle, {60, 30}, {}, 12, "circle-edge"};
+        const auto circularReference = referencePicker.modelReferenceAt({externalCircle}, {72, 30}, {72, 30});
+        require(circularReference && circularReference->index == 0 && !circularReference->role,
+                "Unconverted circular model edge is not available for hover");
         for (double scale : {0.25, 3.0})
             for (double ratio : {1.0, 1.5, 2.0})
             {

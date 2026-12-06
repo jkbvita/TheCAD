@@ -307,6 +307,7 @@ private:
     std::string m_hoveredEntity, m_hoveredDimension;
     Handle(AIS_Shape) m_hoveredEntityPresentation;
     Handle(AIS_Shape) m_hoveredModelReferencePresentation;
+    Handle(AIS_Point) m_hoveredModelReferencePointPresentation;
     std::optional<std::size_t> m_hoveredModelReference;
     QPointF screenPoint(modeling::Point2 point) const;
     modeling::Point2 drawingPoint(const QPointF& position, std::optional<modeling::SketchPointRef>& reference);

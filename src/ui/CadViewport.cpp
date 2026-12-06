@@ -190,6 +190,7 @@ void CadViewport::releaseViewer()
     m_selectedEntityPresentation.Nullify();
     m_hoveredEntityPresentation.Nullify();
     m_hoveredModelReferencePresentation.Nullify();
+    m_hoveredModelReferencePointPresentation.Nullify();
     m_previewPresentation.Nullify();
     m_materialPreviewPresentations.clear();
     m_ghostPreviewPresentations.clear();
@@ -1038,6 +1039,10 @@ void CadViewport::updatePointPresentation()
         m_graphics.context()->Remove(m_hoveredModelReferencePresentation,Standard_False);
         m_hoveredModelReferencePresentation.Nullify();
     }
+    if(!m_hoveredModelReferencePointPresentation.IsNull()) {
+        m_graphics.context()->Remove(m_hoveredModelReferencePointPresentation,Standard_False);
+        m_hoveredModelReferencePointPresentation.Nullify();
+    }
     if(m_sketchEditing && m_sketch) {
         if(!m_hoveredEntity.empty()) {
             auto only=*m_sketch;only.entities.clear();only.relations.clear();only.dimensions.clear();only.polygons.clear();
@@ -1058,11 +1063,24 @@ void CadViewport::updatePointPresentation()
         if(m_hoveredModelReference && *m_hoveredModelReference<m_sketchBoundaryReferences.size()) {
             const auto& reference=m_sketchBoundaryReferences[*m_hoveredModelReference];
             const bool selected=std::any_of(m_selection.items().begin(),m_selection.items().end(),[&](const auto& item){
-                return item.kind==modeling::SelectionKind::Edge && item.featureId==reference.sourceFeature &&
+                const auto expectedKind=reference.kind==modeling::SketchModelReferenceKind::Vertex
+                    ? modeling::SelectionKind::Vertex : modeling::SelectionKind::Edge;
+                return item.kind==expectedKind && item.featureId==reference.sourceFeature &&
                        item.index==reference.topologyIndex;
             });
-            if(!selected && reference.kind==modeling::SketchModelReferenceKind::Edge &&
-               reference.geometry.kind!=modeling::EntityKind::Point) {
+            if(!selected && reference.kind==modeling::SketchModelReferenceKind::Vertex &&
+               reference.geometry.kind==modeling::EntityKind::Point) {
+                m_hoveredModelReferencePointPresentation=new AIS_Point(new Geom_CartesianPoint(
+                    modeling::sketchPoint(*m_sketch,reference.geometry.first)));
+                m_hoveredModelReferencePointPresentation->Attributes()->SetPointAspect(
+                    filledPoint(hoverOrange(),9*devicePixelRatioF()));
+                m_hoveredModelReferencePointPresentation->SetZLayer(Graphic3d_ZLayerId_Topmost);
+                m_hoveredModelReferencePointPresentation->SetInfiniteState(Standard_True);
+                m_graphics.context()->Display(m_hoveredModelReferencePointPresentation,0,-1,Standard_False);
+                m_graphics.context()->SetDisplayPriority(m_hoveredModelReferencePointPresentation,
+                                                         Graphic3d_DisplayPriority_Topmost);
+            } else if(!selected && reference.kind==modeling::SketchModelReferenceKind::Edge &&
+                      reference.geometry.kind!=modeling::EntityKind::Point) {
                 modeling::Sketch only;
                 only.plane=m_sketch->plane;only.attachment=m_sketch->attachment;
                 only.referencePlaneId=m_sketch->referencePlaneId;

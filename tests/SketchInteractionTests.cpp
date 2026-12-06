@@ -190,16 +190,39 @@ private slots:
         edge.topologyName = "edge-1";
         edge.topologyIndex = 1;
         edge.geometry = {EntityKind::Line, {-40, 20}, {40, 20}, 1, "edge-1"};
-        viewport->setSketchBoundaryReferences({edge});
+        auto vertex = edge;
+        vertex.kind = SketchModelReferenceKind::Vertex;
+        vertex.topologyName = "vertex-1";
+        vertex.topologyIndex = 2;
+        vertex.geometry = {EntityKind::Point, {50, 0}, {}, 1, "vertex-1"};
+        auto circle = edge;
+        circle.topologyName = "circle-edge";
+        circle.topologyIndex = 3;
+        circle.geometry = {EntityKind::Circle, {-50, -20}, {}, 10, "circle-edge"};
+        viewport->setSketchBoundaryReferences({edge, vertex, circle});
 
         hover({0, 20});
         QCOMPARE(viewport->m_hoveredModelReference, std::optional<std::size_t>(0));
         QVERIFY(!viewport->m_hoveredModelReferencePresentation.IsNull());
+        QVERIFY(viewport->m_hoveredModelReferencePointPresentation.IsNull());
+        QVERIFY(viewport->m_selection.items().empty());
+
+        hover({50, 0});
+        QCOMPARE(viewport->m_hoveredModelReference, std::optional<std::size_t>(1));
+        QVERIFY(viewport->m_hoveredModelReferencePresentation.IsNull());
+        QVERIFY(!viewport->m_hoveredModelReferencePointPresentation.IsNull());
+        QVERIFY(viewport->m_selection.items().empty());
+
+        hover({-40, -20});
+        QCOMPARE(viewport->m_hoveredModelReference, std::optional<std::size_t>(2));
+        QVERIFY(!viewport->m_hoveredModelReferencePresentation.IsNull());
+        QVERIFY(viewport->m_hoveredModelReferencePointPresentation.IsNull());
         QVERIFY(viewport->m_selection.items().empty());
 
         hover({0, -30});
         QVERIFY(!viewport->m_hoveredModelReference);
         QVERIFY(viewport->m_hoveredModelReferencePresentation.IsNull());
+        QVERIFY(viewport->m_hoveredModelReferencePointPresentation.IsNull());
     }
     void midpointCuesCreationAndPersistentDragging() {
         using namespace modeling;
