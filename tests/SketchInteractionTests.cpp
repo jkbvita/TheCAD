@@ -181,6 +181,26 @@ private slots:
         for(std::size_t index=1;index<3;++index)
             QVERIFY(markerColor(index).Distance(Quantity_Color(Quantity_NOC_BLACK))<0.01);
     }
+    void unconvertedModelEdgeHighlightsOnHoverWithoutSelection() {
+        using namespace modeling;
+        viewport->beginSketch({});
+        SketchReferenceOption edge;
+        edge.kind = SketchModelReferenceKind::Edge;
+        edge.sourceFeature = "body";
+        edge.topologyName = "edge-1";
+        edge.topologyIndex = 1;
+        edge.geometry = {EntityKind::Line, {-40, 20}, {40, 20}, 1, "edge-1"};
+        viewport->setSketchBoundaryReferences({edge});
+
+        hover({0, 20});
+        QCOMPARE(viewport->m_hoveredModelReference, std::optional<std::size_t>(0));
+        QVERIFY(!viewport->m_hoveredModelReferencePresentation.IsNull());
+        QVERIFY(viewport->m_selection.items().empty());
+
+        hover({0, -30});
+        QVERIFY(!viewport->m_hoveredModelReference);
+        QVERIFY(viewport->m_hoveredModelReferencePresentation.IsNull());
+    }
     void midpointCuesCreationAndPersistentDragging() {
         using namespace modeling;
         for(const auto plane:{SketchPlane::XY,SketchPlane::XZ,SketchPlane::YZ}){

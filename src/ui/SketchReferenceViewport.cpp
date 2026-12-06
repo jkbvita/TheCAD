@@ -18,59 +18,17 @@ void CadViewport::setSketchBoundaryReferences(std::vector<SketchReferenceOption>
     m_sketchBoundaryReferences = std::move(references);
     m_boundarySnap.reset();
     m_firstBoundarySnap.reset();
+    m_hoveredModelReference.reset();
+    updatePointPresentation();
 }
 
 std::optional<CadViewport::BoundarySnap> CadViewport::boundarySnapAt(
     const QPointF& position, Point2 local) const
 {
-    if (!m_selectionPolicy.allows(SelectionKind::Edge))
+    const auto hit = sketchPicker().modelReferenceAt(m_sketchBoundaryReferences, position, local);
+    if (!hit)
         return {};
-    std::optional<BoundarySnap> pointHit, curveHit;
-    double pointDistance = m_pickingTolerance, curveDistance = m_pickingTolerance;
-    for (std::size_t i = 0; i < m_sketchBoundaryReferences.size(); ++i)
-    {
-        const auto& e = m_sketchBoundaryReferences[i].geometry;
-        const auto testPoint = [&](PointRole role, Point2 point) {
-            const double distance = QLineF(position, screenPoint(point)).length();
-            if (distance < pointDistance)
-            {
-                pointDistance = distance;
-                pointHit = BoundarySnap{i, role, point};
-            }
-        };
-        Point2 onCurve;
-        if (m_sketchBoundaryReferences[i].kind == SketchModelReferenceKind::Vertex || e.kind == EntityKind::Point)
-        {
-            testPoint(PointRole::First, e.first);
-            onCurve = e.first;
-        }
-        else if (e.kind == EntityKind::Line)
-        {
-            testPoint(PointRole::Midpoint, {(e.first.x + e.second.x) / 2,
-                                          (e.first.y + e.second.y) / 2});
-            const double dx = e.second.x - e.first.x, dy = e.second.y - e.first.y;
-            const double t = std::clamp(((local.x - e.first.x) * dx + (local.y - e.first.y) * dy) /
-                                            (dx * dx + dy * dy), 0.0, 1.0);
-            onCurve = {e.first.x + t * dx, e.first.y + t * dy};
-        }
-        else
-        {
-            testPoint(PointRole::Center, e.first);
-            const double angle = std::atan2(local.y - e.first.y, local.x - e.first.x);
-            onCurve = {e.first.x + e.radius * std::cos(angle), e.first.y + e.radius * std::sin(angle)};
-        }
-        const double distance = QLineF(position, screenPoint(onCurve)).length();
-        if (distance < curveDistance)
-        {
-            curveDistance = distance;
-            curveHit = BoundarySnap{i, {}, onCurve};
-        }
-    }
-    // On a tiny circle the outline is easier to pick when it is closer than
-    // the center. Other corners and midpoints have first priority.
-    if (pointHit && (pointHit->role != PointRole::Center || pointDistance <= curveDistance))
-        return pointHit;
-    return curveHit;
+    return BoundarySnap{hit->index, hit->role, hit->point};
 }
 
 void CadViewport::attachBoundarySnap(Sketch& sketch, SketchPointRef point, const BoundarySnap& snap)

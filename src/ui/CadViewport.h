@@ -306,6 +306,8 @@ private:
     double m_pickingTolerance = 8.0; // Qt logical pixels, independent of zoom/DPI.
     std::string m_hoveredEntity, m_hoveredDimension;
     Handle(AIS_Shape) m_hoveredEntityPresentation;
+    Handle(AIS_Shape) m_hoveredModelReferencePresentation;
+    std::optional<std::size_t> m_hoveredModelReference;
     QPointF screenPoint(modeling::Point2 point) const;
     modeling::Point2 drawingPoint(const QPointF& position, std::optional<modeling::SketchPointRef>& reference);
     void updatePointPresentation();

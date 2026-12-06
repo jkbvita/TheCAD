@@ -244,6 +244,7 @@ void CadViewport::previewCandidate(const std::optional<PickCandidate>& candidate
     if(isReady()&&!m_selectionHover.IsNull())m_graphics.context()->Remove(m_selectionHover,Standard_False);m_selectionHover.Nullify();
     if(m_sketchEditing){
         m_hoveredPoint.reset();m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredRelation.clear();
+        m_hoveredModelReference.reset();
         if(candidate){const auto& r=candidate->value.reference;
             if(r.kind==SelectionKind::SketchEntity)m_hoveredEntity=r.entityId;
             else if(r.kind==SelectionKind::SketchPoint)m_hoveredPoint=modeling::SketchPointRef{r.entityId,r.role};

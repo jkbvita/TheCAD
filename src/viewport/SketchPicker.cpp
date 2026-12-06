@@ -72,6 +72,104 @@ std::optional<SketchPicker::SnapHit> SketchPicker::selectionPointAt(const QPoint
     return hit;
 }
 
+std::optional<SketchPicker::ModelReferenceHit> SketchPicker::modelReferenceAt(
+    const std::vector<modeling::SketchReferenceOption>& references,
+    const QPointF& position, modeling::Point2 local) const
+{
+    if (!m_policy.allows(modeling::SelectionKind::Edge))
+        return {};
+
+    std::optional<ModelReferenceHit> pointHit, curveHit;
+    double pointDistance = m_tolerance, curveDistance = m_tolerance;
+    const double padding = m_tolerance * std::max(m_unit, 0.0);
+    for (std::size_t i = 0; i < references.size(); ++i)
+    {
+        const auto& option = references[i];
+        const auto& entity = option.geometry;
+        const bool pointReference = option.kind == modeling::SketchModelReferenceKind::Vertex ||
+                                    entity.kind == modeling::EntityKind::Point;
+        const bool arc = entity.kind == modeling::EntityKind::Arc;
+        const double radius = arc
+                                  ? std::max(std::hypot(entity.first.x - entity.center.x,
+                                                        entity.first.y - entity.center.y),
+                                             std::hypot(entity.second.x - entity.center.x,
+                                                        entity.second.y - entity.center.y))
+                                  : std::abs(entity.radius);
+        const modeling::Point2 center = arc ? entity.center : entity.first;
+        const double minX = pointReference ? entity.first.x
+                            : entity.kind == modeling::EntityKind::Line
+                                ? std::min(entity.first.x, entity.second.x)
+                                : center.x - radius;
+        const double maxX = pointReference ? entity.first.x
+                            : entity.kind == modeling::EntityKind::Line
+                                ? std::max(entity.first.x, entity.second.x)
+                                : center.x + radius;
+        const double minY = pointReference ? entity.first.y
+                            : entity.kind == modeling::EntityKind::Line
+                                ? std::min(entity.first.y, entity.second.y)
+                                : center.y - radius;
+        const double maxY = pointReference ? entity.first.y
+                            : entity.kind == modeling::EntityKind::Line
+                                ? std::max(entity.first.y, entity.second.y)
+                                : center.y + radius;
+        if (local.x < minX - padding || local.x > maxX + padding ||
+            local.y < minY - padding || local.y > maxY + padding)
+            continue;
+
+        const auto testPoint = [&](modeling::PointRole role, modeling::Point2 point) {
+            const double distance = QLineF(position, screenPoint(point)).length();
+            if (distance < pointDistance)
+            {
+                pointDistance = distance;
+                pointHit = ModelReferenceHit{i, role, point};
+            }
+        };
+
+        modeling::Point2 onCurve;
+        if (pointReference)
+        {
+            testPoint(modeling::PointRole::First, entity.first);
+            onCurve = entity.first;
+        }
+        else if (entity.kind == modeling::EntityKind::Line)
+        {
+            testPoint(modeling::PointRole::Midpoint,
+                      {(entity.first.x + entity.second.x) / 2,
+                       (entity.first.y + entity.second.y) / 2});
+            const double dx = entity.second.x - entity.first.x;
+            const double dy = entity.second.y - entity.first.y;
+            const double lengthSquared = dx * dx + dy * dy;
+            const double t = lengthSquared > 0
+                                 ? std::clamp(((local.x - entity.first.x) * dx +
+                                               (local.y - entity.first.y) * dy) / lengthSquared,
+                                              0.0, 1.0)
+                                 : 0.0;
+            onCurve = {entity.first.x + t * dx, entity.first.y + t * dy};
+        }
+        else
+        {
+            testPoint(modeling::PointRole::Center, entity.first);
+            const double angle = std::atan2(local.y - entity.first.y,
+                                            local.x - entity.first.x);
+            onCurve = {entity.first.x + entity.radius * std::cos(angle),
+                       entity.first.y + entity.radius * std::sin(angle)};
+        }
+
+        const double distance = QLineF(position, screenPoint(onCurve)).length();
+        if (distance < curveDistance)
+        {
+            curveDistance = distance;
+            curveHit = ModelReferenceHit{i, {}, onCurve};
+        }
+    }
+
+    // Endpoints and midpoints remain easier to snap to than the curve body.
+    if (pointHit && (pointHit->role != modeling::PointRole::Center ||
+                     pointDistance <= curveDistance))
+        return pointHit;
+    return curveHit;
+}
+
 std::vector<modeling::SelectionCandidate>
 SketchPicker::sketchEntityCandidates(const QPointF& position) const
 {

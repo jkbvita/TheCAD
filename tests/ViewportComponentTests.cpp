@@ -24,6 +24,24 @@ int main(int argc, char** argv)
         sketch.entities = {{modeling::EntityKind::Line, {10, 0}, {30, 0}, 1, "line"},
                            {modeling::EntityKind::Circle, {100, 100}, {}, 5, "circle"}};
         modeling::SelectionPolicy policy;
+        modeling::SketchReferenceOption externalEdge;
+        externalEdge.kind = modeling::SketchModelReferenceKind::Edge;
+        externalEdge.sourceFeature = "body";
+        externalEdge.topologyName = "edge-1";
+        externalEdge.topologyIndex = 1;
+        externalEdge.geometry = {modeling::EntityKind::Line, {-100, -20}, {100, -20}, 1, "edge-1"};
+        const std::vector<modeling::SketchReferenceOption> externalReferences{externalEdge};
+        viewport::SketchPicker referencePicker(sketch, policy, "sketch", 1, 8, 1,
+                                               [](modeling::Point2 p) { return QPointF(p.x, p.y); });
+        const auto midpointReference = referencePicker.modelReferenceAt(externalReferences, {0, -20}, {0, -20});
+        require(midpointReference && midpointReference->index == 0 &&
+                    midpointReference->role == modeling::PointRole::Midpoint,
+                "Unconverted model-edge midpoint is not available for hover and snapping");
+        const auto lineReference = referencePicker.modelReferenceAt(externalReferences, {30, -16}, {30, -16});
+        require(lineReference && lineReference->index == 0 && !lineReference->role,
+                "Unconverted model-edge body is not available for hover");
+        require(!referencePicker.modelReferenceAt(externalReferences, {0, 0}, {0, 0}),
+                "Unconverted model edge accepts a distant hover");
         for (double scale : {0.25, 3.0})
             for (double ratio : {1.0, 1.5, 2.0})
             {

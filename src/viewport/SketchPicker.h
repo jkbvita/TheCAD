@@ -1,8 +1,10 @@
 #pragma once
 #include "modeling/Sketch.h"
 #include "modeling/Selection.h"
+#include "modeling/SketchModifiers.h"
 #include <QPointF>
 #include <functional>
+#include <vector>
 namespace thecad::viewport
 {
 // Read-only screen-space picking. Projection is supplied by the view adapter.
@@ -12,6 +14,12 @@ public:
     struct SnapHit
     {
         modeling::SketchPointRef reference;
+        modeling::Point2 point;
+    };
+    struct ModelReferenceHit
+    {
+        std::size_t index = 0;
+        std::optional<modeling::PointRole> role;
         modeling::Point2 point;
     };
     using Projector = std::function<QPointF(modeling::Point2)>;
@@ -24,6 +32,9 @@ public:
     }
     std::optional<SnapHit> pointAt(const QPointF& position, bool includeMidpoints = false) const;
     std::optional<SnapHit> selectionPointAt(const QPointF& position) const;
+    std::optional<ModelReferenceHit> modelReferenceAt(
+        const std::vector<modeling::SketchReferenceOption>& references,
+        const QPointF& position, modeling::Point2 local) const;
     std::vector<modeling::SelectionCandidate> sketchEntityCandidates(const QPointF& position) const;
     std::vector<modeling::SelectionCandidate> dimensionCandidates(const QPointF& position) const;
 

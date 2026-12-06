@@ -189,6 +189,7 @@ void CadViewport::releaseViewer()
     m_inferenceGuides.clear();
     m_selectedEntityPresentation.Nullify();
     m_hoveredEntityPresentation.Nullify();
+    m_hoveredModelReferencePresentation.Nullify();
     m_previewPresentation.Nullify();
     m_materialPreviewPresentations.clear();
     m_ghostPreviewPresentations.clear();
@@ -517,7 +518,7 @@ void CadViewport::beginSketch(const modeling::Sketch& sketch)
     m_firstPoint.reset();
     m_firstReference.reset();
     m_hoveredPoint.reset();
-    m_hoveredEntity.clear();m_hoveredDimension.clear();
+    m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredModelReference.reset();
     m_selectedPoint.reset();
     m_selectedPoints.clear();
     m_selectedRelation.clear();m_hoveredRelation.clear();
@@ -543,7 +544,7 @@ void CadViewport::endSketch()
     m_firstPoint.reset();
     m_firstReference.reset();
     m_hoveredPoint.reset();
-    m_hoveredEntity.clear();m_hoveredDimension.clear();
+    m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredModelReference.reset();
     m_selectedPoint.reset();
     m_selectedPoints.clear();
     m_selectedRelation.clear();m_hoveredRelation.clear();
@@ -684,12 +685,13 @@ std::optional<std::string> CadViewport::dimensionAt(const QPointF& position) con
 void CadViewport::updateSketchHover(const QPointF& position) {
     const auto symbol=relationAt(position);const auto previous=m_hoveredRelation;m_hoveredRelation=symbol.value_or("");
     if(symbol){
-        m_hoveredPoint.reset();m_hoveredEntity.clear();m_hoveredDimension.clear();
+        m_hoveredPoint.reset();m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredModelReference.reset();
         if(previous!=m_hoveredRelation){const auto r=std::find_if(m_sketch->relations.begin(),m_sketch->relations.end(),[&](const auto& r){return r.id==*symbol;});if(r!=m_sketch->relations.end())QToolTip::showText(mapToGlobal(position.toPoint()),modeling::relationName(r->kind),this);}
         updatePointPresentation();updateRelationSymbols();update();return;
     }
     if(!previous.empty())QToolTip::hideText();
     const auto oldPoint=m_hoveredPoint;
+    m_hoveredModelReference.reset();
     const bool midpointTool=m_tools.drawing()==modeling::EntityKind::Line || m_tools.drawing()==modeling::EntityKind::Point || m_tools.drawing()==modeling::EntityKind::Spline || drawingArcOrSlot();
     const auto hit=m_tools.drawing()?pointAt(position,midpointTool):selectionPointAt(position);
     m_hoveredPoint=hit?std::optional<modeling::SketchPointRef>(hit->reference):std::nullopt;
@@ -697,6 +699,10 @@ void CadViewport::updateSketchHover(const QPointF& position) {
     else if(oldPoint && oldPoint->role==modeling::PointRole::Midpoint)QToolTip::hideText();
     m_hoveredDimension=(!hit && !m_tools.drawing())?dimensionAt(position).value_or(""):"";
     m_hoveredEntity=(!hit && m_hoveredDimension.empty())?entityAt(position).value_or(""):"";
+    if(!hit && m_hoveredDimension.empty() && m_hoveredEntity.empty())
+        if(const auto local=sketchPosition(position))
+            if(const auto reference=sketchPicker().modelReferenceAt(m_sketchBoundaryReferences,position,*local))
+                m_hoveredModelReference=reference->index;
     updatePointPresentation();updateConstraintPresentation();update();
 }
 void CadViewport::updateDimensionDrag(const QPointF& position) {
@@ -1028,6 +1034,10 @@ void CadViewport::updatePointPresentation()
     if(!m_hoveredEntityPresentation.IsNull()) {
         m_graphics.context()->Remove(m_hoveredEntityPresentation,Standard_False);m_hoveredEntityPresentation.Nullify();
     }
+    if(!m_hoveredModelReferencePresentation.IsNull()) {
+        m_graphics.context()->Remove(m_hoveredModelReferencePresentation,Standard_False);
+        m_hoveredModelReferencePresentation.Nullify();
+    }
     if(m_sketchEditing && m_sketch) {
         if(!m_hoveredEntity.empty()) {
             auto only=*m_sketch;only.entities.clear();only.relations.clear();only.dimensions.clear();only.polygons.clear();
@@ -1043,6 +1053,32 @@ void CadViewport::updatePointPresentation()
                 }
                 m_hoveredEntityPresentation->SetZLayer(Graphic3d_ZLayerId_Topmost);
                 m_graphics.context()->Display(m_hoveredEntityPresentation,AIS_WireFrame,-1,Standard_False);
+            }
+        }
+        if(m_hoveredModelReference && *m_hoveredModelReference<m_sketchBoundaryReferences.size()) {
+            const auto& reference=m_sketchBoundaryReferences[*m_hoveredModelReference];
+            const bool selected=std::any_of(m_selection.items().begin(),m_selection.items().end(),[&](const auto& item){
+                return item.kind==modeling::SelectionKind::Edge && item.featureId==reference.sourceFeature &&
+                       item.index==reference.topologyIndex;
+            });
+            if(!selected && reference.kind==modeling::SketchModelReferenceKind::Edge &&
+               reference.geometry.kind!=modeling::EntityKind::Point) {
+                modeling::Sketch only;
+                only.plane=m_sketch->plane;only.attachment=m_sketch->attachment;
+                only.referencePlaneId=m_sketch->referencePlaneId;
+                only.referencePlaneFrame=m_sketch->referencePlaneFrame;
+                auto geometry=reference.geometry;geometry.id="hover-model-reference";
+                only.entities.push_back(std::move(geometry));
+                const auto shape=modeling::sketchShape(only);
+                if(!shape.IsNull()) {
+                    m_hoveredModelReferencePresentation=new AIS_Shape(shape);
+                    m_hoveredModelReferencePresentation->SetDisplayMode(AIS_WireFrame);
+                    m_hoveredModelReferencePresentation->SetColor(hoverOrange());
+                    m_hoveredModelReferencePresentation->SetWidth(3*devicePixelRatioF());
+                    m_hoveredModelReferencePresentation->SetZLayer(Graphic3d_ZLayerId_Topmost);
+                    m_graphics.context()->Display(m_hoveredModelReferencePresentation,
+                                                  AIS_WireFrame,-1,Standard_False);
+                }
             }
         }
         for(const auto& entry:modeling::sketchPoints(*m_sketch)) {
@@ -1642,7 +1678,7 @@ bool CadViewport::event(QEvent* event)
         if(!m_referenceHover.IsNull()){m_graphics.context()->Remove(m_referenceHover,Standard_False);m_referenceHover.Nullify();update();}
     }
     if(event->type()==QEvent::FocusOut)m_deleteSequence.invalidate();
-    if(event->type()==QEvent::Leave){m_hoveredRelation.clear();m_deleteSequence.invalidate();m_hoveredEntity.clear();m_hoveredDimension.clear();updatePointPresentation();updateConstraintPresentation();}
+    if(event->type()==QEvent::Leave){m_hoveredRelation.clear();m_deleteSequence.invalidate();m_hoveredEntity.clear();m_hoveredDimension.clear();m_hoveredModelReference.reset();updatePointPresentation();updateConstraintPresentation();}
     if(event->type()==QEvent::Leave && !m_pointDrag) resetSketchInference();
     if (event->type() == QEvent::Leave && m_hoveredPoint) { m_hoveredPoint.reset(); updatePointPresentation(); }
     if (event->type() == QEvent::Leave && m_hoveredPlane) {
