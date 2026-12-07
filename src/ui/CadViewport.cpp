@@ -1,5 +1,6 @@
 #include "presentation/SelectionAppearance.h"
 #include "presentation/SolidPresentation.h"
+#include "viewport/SketchContourFill.h"
 #include "ui/Theme.h"
 #include <QToolTip>
 #include "modeling/RelationCommands.h"
@@ -892,6 +893,19 @@ void CadViewport::updateSketchPresentation(const std::optional<modeling::SketchE
     m_sketchFullyDefined=m_definition.valid && m_definition.degreesOfFreedom==0;
     if (m_sketch) {
         try {
+            updateSketchFillCache();
+            for (const auto& region : m_sketchContourFills) {
+                Handle(AIS_Shape) fill = new AIS_Shape(region.face);
+                fill->SetColor(viewportColor(ThemeColor::Underdefined));
+                fill->SetTransparency(region.transparency);
+                fill->SetZLayer(Graphic3d_ZLayerId_Top);
+                fill->Attributes()->SetFaceBoundaryDraw(Standard_False);
+                fill->Attributes()->SetDeviationCoefficient(1e-5);
+                fill->Attributes()->SetDeviationAngle(0.015);
+                m_graphics.context()->Display(fill, AIS_Shaded, -1, Standard_False);
+                m_graphics.context()->Deactivate(fill);
+                m_sketchBatches.push_back(fill);
+            }
             auto visible = *m_sketch;
             visible.entities.insert(visible.entities.end(), m_curvedPreview.begin(), m_curvedPreview.end());
             if(preview){
@@ -927,6 +941,27 @@ void CadViewport::updateSketchPresentation(const std::optional<modeling::SketchE
     updatePointPresentation();
     updateConstraintPresentation();
     update();
+}
+
+void CadViewport::updateSketchFillCache()
+{
+    if (!m_sketch) {
+        m_sketchContourFills.clear();
+        m_sketchFillCacheValid = false;
+        return;
+    }
+    const auto signature = viewport::sketchContourFillSignature(*m_sketch);
+    if (m_sketchFillCacheValid && m_sketchFillGeometrySignature == signature)
+        return;
+    m_sketchFillGeometrySignature = signature;
+    m_sketchFillCacheValid = true;
+    try {
+        m_sketchContourFills = viewport::makeSketchContourFills(*m_sketch);
+    } catch (const std::exception&) {
+        m_sketchContourFills.clear();
+    } catch (const Standard_Failure&) {
+        m_sketchContourFills.clear();
+    }
 }
 
 namespace {

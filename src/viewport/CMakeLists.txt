@@ -4,6 +4,7 @@ add_library(thecad_graphics STATIC
     CameraNavigation.cpp
     DimensionPresenter.cpp
     SketchPicker.cpp
+    SketchContourFill.cpp SketchContourFill.h
     SketchViewFitting.cpp)
 set_target_properties(thecad_graphics PROPERTIES AUTOMOC OFF)
 target_include_directories(thecad_graphics PUBLIC "${PROJECT_SOURCE_DIR}/src")

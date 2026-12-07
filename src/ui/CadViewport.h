@@ -7,6 +7,7 @@
 #include "viewport/CameraNavigation.h"
 #include "viewport/BRepScenePicker.h"
 #include "viewport/DimensionPresenter.h"
+#include "viewport/SketchContourFill.h"
 #include "viewport/SketchPicker.h"
 #include "application/SketchToolController.h"
 #include "modeling/ConstraintSolver.h"
@@ -283,6 +284,7 @@ private:
     int faceAt(const QPointF& position);
     std::optional<modeling::ReferencePlaneHit> planeAt(const QPointF& position);
     void updateSketchPresentation(const std::optional<modeling::SketchEntity>& preview = {});
+    void updateSketchFillCache();
     std::optional<modeling::Point2> sketchPosition(const QPointF& position);
     using SnapHit=viewport::SketchPicker::SnapHit;
     viewport::SketchPicker sketchPicker()const;
@@ -342,6 +344,9 @@ private:
     Handle(AIS_Shape) m_sketchPresentation;
     Handle(AIS_Shape) m_constructionPresentation;
     std::vector<Handle(AIS_Shape)> m_sketchBatches;
+    std::vector<viewport::SketchContourFill> m_sketchContourFills;
+    std::size_t m_sketchFillGeometrySignature = 0;
+    bool m_sketchFillCacheValid = false;
     int m_selectedSolidFace=0;
     std::optional<modeling::Sketch> m_sketch;
     std::vector<DatumVisual> m_datums;
